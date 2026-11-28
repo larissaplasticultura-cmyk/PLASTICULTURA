@@ -14,14 +14,18 @@ import {
   Info
 } from 'lucide-react';
 
+import { formatFarmScopeSummary } from '../../utils/permissions';
+
 export const AuditSecurityView: React.FC = () => {
   const { 
     auditLogs, 
-    currentUser, 
+    currentUser,
+    allFarms,
     exportBackupJson, 
     importBackupJson, 
     resetToDefaults,
-    canPerform 
+    canPerform,
+    hasPermission
   } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -42,6 +46,8 @@ export const AuditSecurityView: React.FC = () => {
   };
 
   const isConfigAdmin = canPerform('SYSTEM_CONFIG');
+  const canExportBackup = hasPermission('export_reports') || isConfigAdmin;
+  const farmSummary = formatFarmScopeSummary(currentUser, allFarms);
 
   return (
     <div className="space-y-6">
@@ -77,13 +83,13 @@ export const AuditSecurityView: React.FC = () => {
 
         <div className="p-4 rounded-xl bg-[#4A072E] text-white border border-[#8E1057] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div className="text-xs text-pink-200 font-semibold">{currentUser.role} · {currentUser.farmAssigned || 'Todas as Fazendas'}</div>
+            <div className="text-xs text-pink-200 font-semibold">{currentUser.role} · {farmSummary}</div>
             <h4 className="font-extrabold text-base mt-0.5">{currentUser.name}</h4>
             <p className="text-xs text-[#FAF6F8]/80">{currentUser.jobTitle || currentUser.role} · Acesso por QR Code / Link</p>
           </div>
           <div className="text-xs text-pink-100/90 space-y-1">
             <div>Status: <strong>{currentUser.status}</strong></div>
-            <div>Escopo: <strong>{currentUser.farmScope === 'ALL' ? 'Global (4 Fazendas)' : currentUser.farmAssigned}</strong></div>
+            <div>Escopo: <strong>{farmSummary}</strong></div>
           </div>
         </div>
       </div>
@@ -103,13 +109,15 @@ export const AuditSecurityView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={exportBackupJson}
-            className="flex items-center gap-2 bg-[#8E1057] hover:bg-[#750D48] text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-xs transition"
-          >
-            <Download className="w-4 h-4" />
-            <span>Exportar Backup Completo (JSON)</span>
-          </button>
+          {canExportBackup && (
+            <button
+              onClick={exportBackupJson}
+              className="flex items-center gap-2 bg-[#8E1057] hover:bg-[#750D48] text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-xs transition"
+            >
+              <Download className="w-4 h-4" />
+              <span>Exportar Backup Completo (JSON)</span>
+            </button>
+          )}
 
           {isConfigAdmin && (
             <>

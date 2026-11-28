@@ -1,0 +1,857 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'larissaplasticultura@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || isStr(data[field], 0, maxLen);
+    }
+
+    function isOptNum(data, field) {
+      return !(field in data) || (data[field] is number && data[field] >= 0);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isStringList(listVal, minLen, maxLen) {
+      return listVal is list
+        && listVal.size() >= minLen
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function hasWorkspaceEnvelope(data) {
+      return isStr(data.id, 1, 128)
+        && data.workspaceId == 'el-ciruelo-oficial'
+        && isStr(data.ownerUid, 1, 128)
+        && isStringList(data.authorizedUids, 1, 50)
+        && isStringList(data.authorizedEmails, 0, 50)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isCreatingEnvelope(docId) {
+      return incoming().id == docId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    function isUpdatingEnvelope(docId) {
+      return incoming().id == docId
+        && incoming().id == existing().id
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    function canAccessWorkspaceDoc(data) {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          data.ownerUid == request.auth.uid ||
+          request.auth.uid in data.authorizedUids ||
+          request.auth.token.email in data.authorizedEmails
+        )
+      );
+    }
+
+    function farmExistsAfter(farmId) {
+      return isValidId(farmId) && existsAfter(/databases/$(database)/documents/farms/$(farmId));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminMarker(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'workspaceId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'workspaceId', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && isStr(data.email, 3, 200)
+        && isOptStr(data, 'name', 120)
+        && data.workspaceId == 'el-ciruelo-oficial'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPermissionsMap(perms) {
+      return perms is map
+        && perms.keys().hasAll([
+          'view_info', 'view_financial_values', 'create_records', 'edit_records', 'delete_records',
+          'manage_stock', 'manage_installations', 'manage_removals',
+          'access_covered_areas', 'confirm_covered_areas', 'import_official_data',
+          'access_plasticulture_activities', 'manage_plasticulture_activities',
+          'access_catalogs', 'manage_catalogs',
+          'access_reports', 'export_reports', 'access_audit_logs', 'access_user_management'
+        ])
+        && perms.keys().hasOnly([
+          'view_info', 'view_financial_values', 'create_records', 'edit_records', 'delete_records',
+          'manage_stock', 'manage_installations', 'manage_removals',
+          'access_covered_areas', 'confirm_covered_areas', 'import_official_data',
+          'access_plasticulture_activities', 'manage_plasticulture_activities',
+          'access_catalogs', 'manage_catalogs',
+          'access_reports', 'export_reports', 'access_audit_logs', 'access_user_management'
+        ])
+        && perms.view_info is bool
+        && perms.view_financial_values is bool
+        && perms.create_records is bool
+        && perms.edit_records is bool
+        && perms.delete_records is bool
+        && perms.manage_stock is bool
+        && perms.manage_installations is bool
+        && perms.manage_removals is bool
+        && perms.access_covered_areas is bool
+        && perms.confirm_covered_areas is bool
+        && perms.import_official_data is bool
+        && perms.access_plasticulture_activities is bool
+        && perms.manage_plasticulture_activities is bool
+        && perms.access_catalogs is bool
+        && perms.manage_catalogs is bool
+        && perms.access_reports is bool
+        && perms.export_reports is bool
+        && perms.access_audit_logs is bool
+        && perms.access_user_management is bool;
+    }
+
+    function isValidManagedUser(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerUid', 'name', 'login', 'role',
+          'farmScope', 'allowedFarmIds', 'status', 'permissions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authUid', 'name', 'email', 'login', 'role',
+          'jobTitle', 'farmScope', 'allowedFarmIds', 'farmAssigned', 'authorizationNotes',
+          'status', 'permissions', 'lastLoginAt', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.id, 1, 128)
+        && data.workspaceId == 'el-ciruelo-oficial'
+        && isStr(data.ownerUid, 1, 128)
+        && isOptStr(data, 'authUid', 128)
+        && isStr(data.name, 2, 120)
+        && isOptStr(data, 'email', 200)
+        && isStr(data.login, 1, 120)
+        && data.role in ['Administrador', 'Gestor', 'Operador']
+        && isOptStr(data, 'jobTitle', 120)
+        && isStr(data.farmScope, 1, 64)
+        && isStringList(data.allowedFarmIds, 0, 20)
+        && isOptStr(data, 'farmAssigned', 200)
+        && isOptStr(data, 'authorizationNotes', 500)
+        && data.status in ['Ativo', 'Inativo']
+        && isValidPermissionsMap(data.permissions)
+        && (data.role == 'Administrador' || data.permissions.access_user_management == false)
+        && isOptStr(data, 'lastLoginAt', 64)
+        && isOptStr(data, 'createdAtIso', 64)
+        && isOptStr(data, 'updatedAtIso', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessLink(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerUid', 'userId', 'token',
+          'neverExpires', 'createdBy', 'revoked', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'userId', 'userName', 'userRole',
+          'farmScope', 'token', 'url', 'expiresAt', 'neverExpires', 'createdBy',
+          'revoked', 'revokedAt', 'lastUsedAt', 'useCount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.id, 1, 128)
+        && data.workspaceId == 'el-ciruelo-oficial'
+        && isStr(data.ownerUid, 1, 128)
+        && isStr(data.userId, 1, 128)
+        && isOptStr(data, 'userName', 120)
+        && (!('userRole' in data) || data.userRole in ['Administrador', 'Gestor', 'Operador'])
+        && isOptStr(data, 'farmScope', 64)
+        && isStr(data.token, 8, 200)
+        && isOptStr(data, 'url', 500)
+        && isOptStr(data, 'expiresAt', 64)
+        && data.neverExpires is bool
+        && isStr(data.createdBy, 1, 120)
+        && data.revoked is bool
+        && isOptStr(data, 'revokedAt', 64)
+        && isOptStr(data, 'lastUsedAt', 64)
+        && isOptNum(data, 'useCount')
+        && data.status in ['Ativo', 'Expirado', 'Revogado', 'Utilizado']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSetting(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'coveredHectareValue', 'initialized', 'updatedBy', 'createdAt', 'updatedAt'])
+        && hasWorkspaceEnvelope(data)
+        && isOptNum(data, 'coveredHectareValue')
+        && isOptBool(data, 'initialized')
+        && isOptStr(data, 'updatedBy', 120);
+    }
+
+    function isValidFarm(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'name', 'code', 'totalHectares', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'name', 'code', 'location', 'totalHectares', 'serroplastHectares', 'manager', 'contactPhone', 'createdAtIso', 'createdAt', 'updatedAt'])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.name, 1, 120)
+        && isStr(data.code, 1, 24)
+        && isOptStr(data, 'location', 200)
+        && data.totalHectares is number && data.totalHectares >= 0
+        && isOptNum(data, 'serroplastHectares')
+        && isOptStr(data, 'manager', 120)
+        && isOptStr(data, 'contactPhone', 40)
+        && isOptStr(data, 'createdAtIso', 64);
+    }
+
+    function isValidSector(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'farmId', 'name', 'code', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'farmId', 'name', 'code', 'totalHectares', 'supervisorDefault', 'createdAtIso', 'createdAt', 'updatedAt'])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.farmId, 1, 128)
+        && isStr(data.name, 1, 120)
+        && isStr(data.code, 1, 40)
+        && isOptNum(data, 'totalHectares')
+        && isOptStr(data, 'supervisorDefault', 120)
+        && isOptStr(data, 'createdAtIso', 64);
+    }
+
+    function isValidParcel(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'farmId', 'farmCode', 'farmName', 'sector', 'parcelCode', 'hectares', 'situation', 'coverageHistory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'farmId', 'farmCode', 'farmName', 'sector', 'sectorId', 'parcelCode',
+          'supervisor', 'variety', 'hectares', 'situation', 'structureStatus',
+          'structureNotes', 'currentPlasticType', 'currentPlasticId', 'currentMetersCovered',
+          'coverageHistory', 'hasDuplicateFlag', 'duplicateNotes', 'additionalInfo',
+          'source', 'lastAuditedAt', 'lastAuditedBy', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.farmId, 1, 128)
+        && isStr(data.farmCode, 1, 24)
+        && isStr(data.farmName, 1, 120)
+        && isStr(data.sector, 1, 120)
+        && isOptStr(data, 'sectorId', 128)
+        && isStr(data.parcelCode, 1, 120)
+        && isOptStr(data, 'supervisor', 120)
+        && isOptStr(data, 'variety', 120)
+        && data.hectares is number && data.hectares >= 0
+        && data.situation in ['Coberta', 'Descoberta', 'A Confirmar', 'Em Substituição']
+        && (!('structureStatus' in data) || data.structureStatus in ['Com Estrutura', 'Sem Estrutura', 'Pendente de confirmação'])
+        && isOptStr(data, 'structureNotes', 500)
+        && isOptStr(data, 'currentPlasticType', 150)
+        && isOptStr(data, 'currentPlasticId', 128)
+        && isOptNum(data, 'currentMetersCovered')
+        && data.coverageHistory is list && data.coverageHistory.size() <= 50
+        && (data.coverageHistory.size() == 0 || data.coverageHistory[0] is map)
+        && isOptBool(data, 'hasDuplicateFlag')
+        && isOptStr(data, 'duplicateNotes', 500)
+        && isOptStr(data, 'additionalInfo', 500)
+        && isOptStr(data, 'source', 200)
+        && isOptStr(data, 'lastAuditedAt', 64)
+        && isOptStr(data, 'lastAuditedBy', 120)
+        && isOptStr(data, 'createdAtIso', 64)
+        && isOptStr(data, 'updatedAtIso', 64);
+    }
+
+    function isValidPlastic(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'name', 'category', 'thicknessMicrons', 'pricePerMeter', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'name', 'category', 'thicknessMicrons', 'widthMeters', 'color', 'manufacturer',
+          'rollLengthMeters', 'pricePerMeter', 'supplier', 'acquisitionDate',
+          'lifespanExpectedMonths', 'minStockAlertMeters', 'notes', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.name, 1, 150)
+        && isStr(data.category, 1, 80)
+        && data.thicknessMicrons is number && data.thicknessMicrons >= 0
+        && isOptNum(data, 'widthMeters')
+        && isOptStr(data, 'color', 60)
+        && isOptStr(data, 'manufacturer', 120)
+        && isOptNum(data, 'rollLengthMeters')
+        && data.pricePerMeter is number && data.pricePerMeter >= 0
+        && isOptStr(data, 'supplier', 120)
+        && isOptStr(data, 'acquisitionDate', 32)
+        && isOptNum(data, 'lifespanExpectedMonths')
+        && isOptNum(data, 'minStockAlertMeters')
+        && isOptStr(data, 'notes', 500)
+        && isOptStr(data, 'createdAtIso', 64)
+        && isOptStr(data, 'updatedAtIso', 64);
+    }
+
+    function isValidStock(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'farmId', 'plasticId', 'batchNumber', 'condition', 'metersAvailable', 'costPerMeter', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'farmId', 'plasticId', 'batchNumber', 'condition', 'metersAvailable',
+          'costPerMeter', 'originDetails', 'lastUpdated', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.farmId, 1, 128)
+        && isStr(data.plasticId, 1, 128)
+        && isStr(data.batchNumber, 1, 80)
+        && data.condition in ['NOVO', 'REUTILIZADO']
+        && data.metersAvailable is number && data.metersAvailable >= 0
+        && data.costPerMeter is number && data.costPerMeter >= 0
+        && isOptStr(data, 'originDetails', 300)
+        && isOptStr(data, 'lastUpdated', 64);
+    }
+
+    function isValidMovement(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'type', 'farmId', 'plasticId', 'condition', 'meters', 'timestamp', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'type', 'farmId', 'plasticId', 'batchNumber', 'condition', 'meters',
+          'costPerMeter', 'totalCost', 'destinationFarmId', 'originFarmId',
+          'parcelId', 'coverageId', 'removalId', 'reason', 'notes',
+          'operatorId', 'operatorName', 'operatorRole', 'timestamp', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.type, 1, 40)
+        && isStr(data.farmId, 1, 128)
+        && isStr(data.plasticId, 1, 128)
+        && isOptStr(data, 'batchNumber', 80)
+        && data.condition in ['NOVO', 'REUTILIZADO']
+        && data.meters is number && data.meters >= 0
+        && isOptNum(data, 'costPerMeter')
+        && isOptNum(data, 'totalCost')
+        && isOptStr(data, 'destinationFarmId', 128)
+        && isOptStr(data, 'originFarmId', 128)
+        && isOptStr(data, 'parcelId', 128)
+        && isOptStr(data, 'coverageId', 128)
+        && isOptStr(data, 'removalId', 128)
+        && isOptStr(data, 'reason', 300)
+        && isOptStr(data, 'notes', 500)
+        && isOptStr(data, 'operatorId', 128)
+        && isOptStr(data, 'operatorName', 120)
+        && (!('operatorRole' in data) || data.operatorRole in ['Administrador', 'Gestor', 'Operador'])
+        && isStr(data.timestamp, 1, 64);
+    }
+
+    function isValidInstallation(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'farmId', 'parcelId', 'plasticId', 'conditionUsed', 'metersInstalled', 'status', 'metersActiveRemaining', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'farmId', 'sector', 'parcelId', 'parcelCode', 'plasticId', 'plasticName',
+          'batchNumber', 'conditionUsed', 'metersInstalled', 'costPerMeter', 'totalCost',
+          'installationDate', 'responsibleName', 'isSubstitution', 'substitutedPlasticName',
+          'status', 'metersActiveRemaining', 'notes', 'registeredBy', 'registeredRole',
+          'createdAtIso', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.farmId, 1, 128)
+        && isOptStr(data, 'sector', 120)
+        && isStr(data.parcelId, 1, 128)
+        && isOptStr(data, 'parcelCode', 120)
+        && isStr(data.plasticId, 1, 128)
+        && isOptStr(data, 'plasticName', 150)
+        && isOptStr(data, 'batchNumber', 80)
+        && data.conditionUsed in ['NOVO', 'REUTILIZADO']
+        && data.metersInstalled is number && data.metersInstalled >= 0
+        && isOptNum(data, 'costPerMeter')
+        && isOptNum(data, 'totalCost')
+        && isOptStr(data, 'installationDate', 32)
+        && isOptStr(data, 'responsibleName', 120)
+        && isOptBool(data, 'isSubstitution')
+        && isOptStr(data, 'substitutedPlasticName', 150)
+        && data.status in ['ATIVO', 'CONCLUIDO_RETIRADO', 'SUBSTITUIDO']
+        && data.metersActiveRemaining is number && data.metersActiveRemaining >= 0
+        && isOptStr(data, 'notes', 500)
+        && isOptStr(data, 'registeredBy', 120)
+        && (!('registeredRole' in data) || data.registeredRole in ['Administrador', 'Gestor', 'Operador'])
+        && isOptStr(data, 'createdAtIso', 64);
+    }
+
+    function isValidRemoval(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'farmId', 'parcelId', 'plasticId', 'totalMetersRemoved', 'reusableMeters', 'discardedMeters', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'installationId', 'farmId', 'parcelId', 'plasticId', 'plasticName',
+          'removalDate', 'totalMetersRemoved', 'reusableMeters', 'discardedMeters',
+          'reusableValue', 'discardedValue', 'generatedBatchNumber', 'reason',
+          'responsibleName', 'notes', 'registeredBy', 'registeredRole', 'createdAtIso', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isOptStr(data, 'installationId', 128)
+        && isStr(data.farmId, 1, 128)
+        && isStr(data.parcelId, 1, 128)
+        && isStr(data.plasticId, 1, 128)
+        && isOptStr(data, 'plasticName', 150)
+        && isOptStr(data, 'removalDate', 32)
+        && data.totalMetersRemoved is number && data.totalMetersRemoved >= 0
+        && data.reusableMeters is number && data.reusableMeters >= 0
+        && data.discardedMeters is number && data.discardedMeters >= 0
+        && isOptNum(data, 'reusableValue')
+        && isOptNum(data, 'discardedValue')
+        && isOptStr(data, 'generatedBatchNumber', 80)
+        && isOptStr(data, 'reason', 120)
+        && isOptStr(data, 'responsibleName', 120)
+        && isOptStr(data, 'notes', 500)
+        && isOptStr(data, 'registeredBy', 120)
+        && (!('registeredRole' in data) || data.registeredRole in ['Administrador', 'Gestor', 'Operador'])
+        && isOptStr(data, 'createdAtIso', 64);
+    }
+
+    function isValidSerroplast(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'sigla', 'fazendaNome', 'parcela', 'areaHa', 'ativo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'sigla', 'fazendaNome', 'setorFazenda', 'supervisor', 'setorInterno',
+          'parcela', 'variedade', 'areaHa', 'situacao', 'plasticulturaConfirmada',
+          'estruturaConfirmada', 'data1', 'cobertura1', 'data2', 'cobertura2',
+          'data3', 'cobertura3', 'informacao', 'ativo', 'motivoInativacao',
+          'inativadoEm', 'dataImportacao', 'criadoEm', 'atualizadoEm', 'notasAuditoria',
+          'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && data.sigla in ['LAB', 'BRU', 'LBR', 'VDU']
+        && isStr(data.fazendaNome, 1, 120)
+        && isOptStr(data, 'setorFazenda', 120)
+        && isOptStr(data, 'supervisor', 120)
+        && isOptStr(data, 'setorInterno', 120)
+        && isStr(data.parcela, 1, 120)
+        && isOptStr(data, 'variedade', 120)
+        && data.areaHa is number && data.areaHa >= 0
+        && isOptStr(data, 'situacao', 80)
+        && (!('plasticulturaConfirmada' in data) || data.plasticulturaConfirmada in ['Confirmado', 'Não Possui', 'Pendente de confirmação'])
+        && (!('estruturaConfirmada' in data) || data.estruturaConfirmada in ['Confirmado', 'Não Possui', 'Pendente de confirmação'])
+        && isOptStr(data, 'data1', 32)
+        && isOptStr(data, 'cobertura1', 150)
+        && isOptStr(data, 'data2', 32)
+        && isOptStr(data, 'cobertura2', 150)
+        && isOptStr(data, 'data3', 32)
+        && isOptStr(data, 'cobertura3', 150)
+        && isOptStr(data, 'informacao', 500)
+        && data.ativo is bool
+        && isOptStr(data, 'motivoInativacao', 300)
+        && isOptStr(data, 'inativadoEm', 64)
+        && isOptStr(data, 'dataImportacao', 64)
+        && isOptStr(data, 'criadoEm', 64)
+        && isOptStr(data, 'atualizadoEm', 64)
+        && isOptStr(data, 'notasAuditoria', 500);
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'farmId', 'executionDate', 'activityType', 'status', 'history', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'farmId', 'farmCode', 'farmName', 'sector', 'parcelId', 'parcelCode',
+          'executionDate', 'activityType', 'serviceDescription', 'supervisor',
+          'teamName', 'peopleCount', 'hoursWorked', 'status', 'observations',
+          'history', 'createdBy', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.farmId, 1, 128)
+        && isOptStr(data, 'farmCode', 24)
+        && isOptStr(data, 'farmName', 120)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'parcelId', 128)
+        && isOptStr(data, 'parcelCode', 120)
+        && isStr(data.executionDate, 1, 32)
+        && isStr(data.activityType, 1, 120)
+        && isOptStr(data, 'serviceDescription', 500)
+        && isOptStr(data, 'supervisor', 120)
+        && isOptStr(data, 'teamName', 120)
+        && isOptNum(data, 'peopleCount')
+        && isOptNum(data, 'hoursWorked')
+        && data.status in ['Pendente', 'Em andamento', 'Concluída']
+        && isOptStr(data, 'observations', 500)
+        && data.history is list && data.history.size() <= 50
+        && (data.history.size() == 0 || data.history[0] is map)
+        && isOptStr(data, 'createdBy', 120)
+        && isOptStr(data, 'createdAtIso', 64)
+        && isOptStr(data, 'updatedAtIso', 64);
+    }
+
+    function isValidActivityType(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'name', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'name', 'active', 'isDefault', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.name, 1, 120)
+        && data.active is bool
+        && isOptBool(data, 'isDefault')
+        && isOptStr(data, 'createdAtIso', 64)
+        && isOptStr(data, 'updatedAtIso', 64);
+    }
+
+    function isValidPlanActivity(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'farmId', 'parcelCode', 'areaHa', 'activityType', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'farmId', 'farmCode', 'farmName', 'sector', 'supervisor', 'parcelId',
+          'parcelCode', 'variety', 'areaHa', 'activityType', 'customActivityDescription',
+          'startDate', 'endDate', 'status', 'responsible', 'observations',
+          'spreadsheetOrigin', 'createdBy', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.farmId, 1, 128)
+        && isOptStr(data, 'farmCode', 24)
+        && isOptStr(data, 'farmName', 120)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'supervisor', 120)
+        && isOptStr(data, 'parcelId', 128)
+        && isStr(data.parcelCode, 1, 120)
+        && isOptStr(data, 'variety', 120)
+        && data.areaHa is number && data.areaHa >= 0
+        && isStr(data.activityType, 1, 120)
+        && isOptStr(data, 'customActivityDescription', 300)
+        && isOptStr(data, 'startDate', 32)
+        && isOptStr(data, 'endDate', 32)
+        && data.status in ['Programada', 'Em andamento', 'Finalizada']
+        && isOptStr(data, 'responsible', 120)
+        && isOptStr(data, 'observations', 500)
+        && (!('spreadsheetOrigin' in data) || data.spreadsheetOrigin is map)
+        && isOptStr(data, 'createdBy', 120)
+        && isOptStr(data, 'createdAtIso', 64)
+        && isOptStr(data, 'updatedAtIso', 64);
+    }
+
+    function isValidCatalogItem(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'category', 'name', 'farmIds', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'category', 'name', 'farmIds', 'active', 'sectorName', 'varietyName',
+          'supervisorName', 'areaHa', 'notes', 'isSystemDefault', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && data.category in ['SUPERVISOR', 'RESPONSAVEL', 'SETOR', 'PARCELA', 'VARIEDADE', 'ATIVIDADE']
+        && isStr(data.name, 1, 150)
+        && isStringList(data.farmIds, 0, 20)
+        && data.active is bool
+        && isOptStr(data, 'sectorName', 120)
+        && isOptStr(data, 'varietyName', 120)
+        && isOptStr(data, 'supervisorName', 120)
+        && isOptNum(data, 'areaHa')
+        && isOptStr(data, 'notes', 400)
+        && isOptBool(data, 'isSystemDefault')
+        && isOptStr(data, 'createdAtIso', 64)
+        && isOptStr(data, 'updatedAtIso', 64);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails', 'action', 'category', 'details', 'timestamp', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerUid', 'authorizedUids', 'authorizedEmails',
+          'action', 'category', 'details', 'userId', 'userName', 'userRole', 'timestamp', 'createdAt', 'updatedAt'
+        ])
+        && hasWorkspaceEnvelope(data)
+        && isStr(data.action, 1, 120)
+        && isStr(data.category, 1, 40)
+        && isStr(data.details, 1, 1000)
+        && isOptStr(data, 'userId', 128)
+        && isOptStr(data, 'userName', 120)
+        && (!('userRole' in data) || data.userRole in ['Administrador', 'Gestor', 'Operador'])
+        && isStr(data.timestamp, 1, 64);
+    }
+
+    // --- Collection Rules ---
+
+    // Connection probe document
+    match /test/{docId} {
+      allow get: if isValidId(docId) && isVerifiedUser();
+      allow list, write: if false;
+    }
+
+    // Administrator markers
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isVerifiedUser() && (request.auth.uid == uid || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(uid) && isBootstrappedAdmin() && isValidAdminMarker(incoming(), uid)
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isBootstrappedAdmin() && isValidAdminMarker(incoming(), uid)
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'updatedAt']);
+      allow delete: if isValidId(uid) && isBootstrappedAdmin();
+    }
+
+    // Managed Users (PII-isolated to Admins or matched verified account)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        isAdmin() || (isVerifiedUser() && (
+          existing().ownerUid == request.auth.uid ||
+          existing().authUid == request.auth.uid ||
+          (existing().email != '' && existing().email == request.auth.token.email)
+        ))
+      );
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(userId) && isAdmin() && isValidManagedUser(incoming()) && isCreatingEnvelope(userId);
+      allow update: if isValidId(userId) && isValidManagedUser(incoming()) && isUpdatingEnvelope(userId) && (
+        isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+          'authUid', 'name', 'email', 'login', 'role', 'jobTitle', 'farmScope', 'allowedFarmIds',
+          'farmAssigned', 'authorizationNotes', 'status', 'permissions', 'lastLoginAt', 'updatedAtIso', 'updatedAt'
+        ])
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Passwordless Access Links & QR Metadata (Admin only)
+    match /accessLinks/{inviteId} {
+      allow get: if isValidId(inviteId) && isAdmin();
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(inviteId) && isAdmin() && isValidAccessLink(incoming()) && isCreatingEnvelope(inviteId);
+      allow update: if isValidId(inviteId) && isValidAccessLink(incoming()) && isUpdatingEnvelope(inviteId)
+        && (existing().status != 'Revogado' || isAdmin())
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastUsedAt', 'useCount', 'updatedAt'])
+        );
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // Workspace Settings
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(settingId) && isVerifiedUser() && isValidSetting(incoming()) && isCreatingEnvelope(settingId);
+      allow update: if isValidId(settingId) && isVerifiedUser() && isValidSetting(incoming()) && isUpdatingEnvelope(settingId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['coveredHectareValue', 'initialized', 'updatedBy', 'authorizedUids', 'authorizedEmails', 'updatedAt']))
+      );
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Farms
+    match /farms/{farmId} {
+      allow get: if isValidId(farmId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(farmId) && isVerifiedUser() && isValidFarm(incoming()) && isCreatingEnvelope(farmId);
+      allow update: if isValidId(farmId) && isVerifiedUser() && isValidFarm(incoming()) && isUpdatingEnvelope(farmId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'location', 'totalHectares', 'serroplastHectares', 'manager', 'contactPhone', 'authorizedUids', 'authorizedEmails', 'updatedAt']))
+      );
+      allow delete: if isValidId(farmId) && isAdmin();
+    }
+
+    // Sectors (referenced to Farm)
+    match /sectors/{sectorId} {
+      allow get: if isValidId(sectorId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(sectorId) && isVerifiedUser() && isValidSector(incoming()) && isCreatingEnvelope(sectorId)
+        && farmExistsAfter(incoming().farmId);
+      allow update: if isValidId(sectorId) && isVerifiedUser() && isValidSector(incoming()) && isUpdatingEnvelope(sectorId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().farmId == existing().farmId && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'totalHectares', 'supervisorDefault', 'authorizedUids', 'authorizedEmails', 'updatedAt']))
+      );
+      allow delete: if isValidId(sectorId) && isAdmin();
+    }
+
+    // Parcels (referenced to Farm)
+    match /parcels/{parcelId} {
+      allow get: if isValidId(parcelId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(parcelId) && isVerifiedUser() && isValidParcel(incoming()) && isCreatingEnvelope(parcelId)
+        && farmExistsAfter(incoming().farmId);
+      allow update: if isValidId(parcelId) && isVerifiedUser() && isValidParcel(incoming()) && isUpdatingEnvelope(parcelId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().farmId == existing().farmId && incoming().diff(existing()).affectedKeys().hasOnly([
+          'sector', 'sectorId', 'parcelCode', 'supervisor', 'variety', 'hectares',
+          'situation', 'structureStatus', 'structureNotes', 'currentPlasticType',
+          'currentPlasticId', 'currentMetersCovered', 'coverageHistory',
+          'hasDuplicateFlag', 'duplicateNotes', 'additionalInfo', 'source',
+          'lastAuditedAt', 'lastAuditedBy', 'updatedAtIso', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+        ]))
+      );
+      allow delete: if isValidId(parcelId) && isAdmin();
+    }
+
+    // Plastics Catalog
+    match /plastics/{plasticId} {
+      allow get: if isValidId(plasticId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(plasticId) && isVerifiedUser() && isValidPlastic(incoming()) && isCreatingEnvelope(plasticId);
+      allow update: if isValidId(plasticId) && isVerifiedUser() && isValidPlastic(incoming()) && isUpdatingEnvelope(plasticId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'thicknessMicrons', 'widthMeters', 'color', 'manufacturer',
+          'rollLengthMeters', 'pricePerMeter', 'supplier', 'acquisitionDate',
+          'lifespanExpectedMonths', 'minStockAlertMeters', 'notes', 'updatedAtIso', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+        ]))
+      );
+      allow delete: if isValidId(plasticId) && isAdmin();
+    }
+
+    // Stock Items (referenced to Farm)
+    match /stock/{stockId} {
+      allow get: if isValidId(stockId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(stockId) && isVerifiedUser() && isValidStock(incoming()) && isCreatingEnvelope(stockId)
+        && farmExistsAfter(incoming().farmId);
+      allow update: if isValidId(stockId) && isVerifiedUser() && isValidStock(incoming()) && isUpdatingEnvelope(stockId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().farmId == existing().farmId && incoming().diff(existing()).affectedKeys().hasOnly([
+          'metersAvailable', 'costPerMeter', 'originDetails', 'lastUpdated', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+        ]))
+      );
+      allow delete: if isValidId(stockId) && isAdmin();
+    }
+
+    // Stock Movements (referenced to Farm)
+    match /movements/{movementId} {
+      allow get: if isValidId(movementId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(movementId) && isVerifiedUser() && isValidMovement(incoming()) && isCreatingEnvelope(movementId)
+        && farmExistsAfter(incoming().farmId);
+      allow update: if isValidId(movementId) && isAdmin() && isValidMovement(incoming()) && isUpdatingEnvelope(movementId);
+      allow delete: if isValidId(movementId) && isAdmin();
+    }
+
+    // Installations (referenced to Farm, terminal lock on CONCLUIDO_RETIRADO)
+    match /installations/{installationId} {
+      allow get: if isValidId(installationId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(installationId) && isVerifiedUser() && isValidInstallation(incoming()) && isCreatingEnvelope(installationId)
+        && farmExistsAfter(incoming().farmId);
+      allow update: if isValidId(installationId) && isVerifiedUser() && isValidInstallation(incoming()) && isUpdatingEnvelope(installationId)
+        && (existing().status != 'CONCLUIDO_RETIRADO' || isAdmin())
+        && (
+          isAdmin() ||
+          (canAccessWorkspaceDoc(existing()) && incoming().farmId == existing().farmId && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'metersActiveRemaining', 'notes', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(installationId) && isAdmin();
+    }
+
+    // Removals (referenced to Farm)
+    match /removals/{removalId} {
+      allow get: if isValidId(removalId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(removalId) && isVerifiedUser() && isValidRemoval(incoming()) && isCreatingEnvelope(removalId)
+        && farmExistsAfter(incoming().farmId);
+      allow update: if isValidId(removalId) && isAdmin() && isValidRemoval(incoming()) && isUpdatingEnvelope(removalId);
+      allow delete: if isValidId(removalId) && isAdmin();
+    }
+
+    // Serroplast History Records
+    match /serroplastRecords/{recordId} {
+      allow get: if isValidId(recordId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(recordId) && isVerifiedUser() && isValidSerroplast(incoming()) && isCreatingEnvelope(recordId);
+      allow update: if isValidId(recordId) && isVerifiedUser() && isValidSerroplast(incoming()) && isUpdatingEnvelope(recordId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'setorFazenda', 'supervisor', 'setorInterno', 'parcela', 'variedade', 'areaHa', 'situacao',
+          'plasticulturaConfirmada', 'estruturaConfirmada', 'data1', 'cobertura1', 'data2', 'cobertura2',
+          'data3', 'cobertura3', 'informacao', 'ativo', 'motivoInativacao', 'inativadoEm', 'atualizadoEm',
+          'notasAuditoria', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+        ]))
+      );
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // Operational Field Activities (terminal lock on Concluída)
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(activityId) && isVerifiedUser() && isValidActivity(incoming()) && isCreatingEnvelope(activityId)
+        && farmExistsAfter(incoming().farmId);
+      allow update: if isValidId(activityId) && isVerifiedUser() && isValidActivity(incoming()) && isUpdatingEnvelope(activityId)
+        && (existing().status != 'Concluída' || isAdmin())
+        && (
+          isAdmin() ||
+          (canAccessWorkspaceDoc(existing()) && incoming().farmId == existing().farmId && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sector', 'parcelId', 'parcelCode', 'executionDate', 'activityType', 'serviceDescription',
+            'supervisor', 'teamName', 'peopleCount', 'hoursWorked', 'status', 'observations',
+            'history', 'updatedAtIso', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(activityId) && (isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
+    }
+
+    // Activity Types
+    match /activityTypes/{typeId} {
+      allow get: if isValidId(typeId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(typeId) && isVerifiedUser() && isValidActivityType(incoming()) && isCreatingEnvelope(typeId);
+      allow update: if isValidId(typeId) && isVerifiedUser() && isValidActivityType(incoming()) && isUpdatingEnvelope(typeId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'active', 'updatedAtIso', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+        ]))
+      );
+      allow delete: if isValidId(typeId) && isAdmin();
+    }
+
+    // Parreiral 2027 Plan Activities (terminal lock on Finalizada)
+    match /planActivities/{planActivityId} {
+      allow get: if isValidId(planActivityId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(planActivityId) && isVerifiedUser() && isValidPlanActivity(incoming()) && isCreatingEnvelope(planActivityId)
+        && farmExistsAfter(incoming().farmId);
+      allow update: if isValidId(planActivityId) && isVerifiedUser() && isValidPlanActivity(incoming()) && isUpdatingEnvelope(planActivityId)
+        && (existing().status != 'Finalizada' || isAdmin())
+        && (
+          isAdmin() ||
+          (canAccessWorkspaceDoc(existing()) && incoming().farmId == existing().farmId && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sector', 'supervisor', 'parcelId', 'parcelCode', 'variety', 'areaHa', 'activityType',
+            'customActivityDescription', 'startDate', 'endDate', 'status', 'responsible', 'observations',
+            'updatedAtIso', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(planActivityId) && (isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
+    }
+
+    // Farm-Scoped Plasticulture Catalog Items
+    match /catalogItems/{catalogId} {
+      allow get: if isValidId(catalogId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(catalogId) && isVerifiedUser() && isValidCatalogItem(incoming()) && isCreatingEnvelope(catalogId);
+      allow update: if isValidId(catalogId) && isVerifiedUser() && isValidCatalogItem(incoming()) && isUpdatingEnvelope(catalogId) && (
+        isAdmin() ||
+        (canAccessWorkspaceDoc(existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'farmIds', 'active', 'sectorName', 'varietyName', 'supervisorName',
+          'areaHa', 'notes', 'updatedAtIso', 'authorizedUids', 'authorizedEmails', 'updatedAt'
+        ]))
+      );
+      allow delete: if isValidId(catalogId) && isAdmin();
+    }
+
+    // Operational Audit Logs (append-only; only Admins can purge on reset)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && (canAccessWorkspaceDoc(existing()) || isAdmin());
+      allow list: if canAccessWorkspaceDoc(existing());
+      allow create: if isValidId(logId) && isVerifiedUser() && isValidAuditLog(incoming()) && isCreatingEnvelope(logId);
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+  }
+}

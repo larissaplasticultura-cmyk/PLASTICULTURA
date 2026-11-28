@@ -5,6 +5,8 @@ import {
   Ban,
   Check,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Copy,
   Download,
   Edit3,
@@ -13,13 +15,16 @@ import {
   Laptop,
   Link2,
   Lock,
+  MapPin,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   Share,
   Shield,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
   Unlock,
   UserPlus,
@@ -36,9 +41,14 @@ import {
   UserStatus,
 } from '../../types';
 import {
+  ALL_PERMISSION_KEYS,
+  PERMISSION_CATEGORIES,
   PERMISSION_DEFINITIONS,
+  PERMISSION_PRESETS,
+  formatFarmScopeSummary,
   getDefaultPermissionsForRole,
   normalizePermissions,
+  resolveAllowedFarmIds,
 } from '../../utils/permissions';
 import { PWAInstallButton } from '../common/PWAInstallButton';
 
@@ -59,6 +69,12 @@ export const UserManagementView: React.FC = () => {
     userInvites,
     isLoadingUsers,
     appPublicUrl,
+    firebaseUser,
+    firebaseSyncStatus,
+    firebaseSyncError,
+    connectFirebaseCloud,
+    disconnectFirebaseCloud,
+    syncNowToFirebase,
     saveManagedUser,
     toggleManagedUserStatus,
     deleteManagedUser,
@@ -78,12 +94,15 @@ export const UserManagementView: React.FC = () => {
   const [formName, setFormName] = useState('');
   const [formRole, setFormRole] = useState<UserRole>('Operador');
   const [formJobTitle, setFormJobTitle] = useState('');
-  const [formFarmScope, setFormFarmScope] = useState<string>('ALL');
+  const [formAllFarms, setFormAllFarms] = useState<boolean>(false);
+  const [formAllowedFarmIds, setFormAllowedFarmIds] = useState<string[]>([]);
+  const [formAuthorizationNotes, setFormAuthorizationNotes] = useState<string>('');
   const [formStatus, setFormStatus] = useState<UserStatus>('Ativo');
   const [formExpiresInHours, setFormExpiresInHours] = useState<number>(0);
   const [formPermissions, setFormPermissions] = useState<UserPermissions>(() =>
     getDefaultPermissionsForRole('Operador')
   );
+  const [copySourceUserId, setCopySourceUserId] = useState<string>('');
   const [isSavingUser, setIsSavingUser] = useState(false);
 
   // Delete Confirmation Modal
@@ -132,29 +151,37 @@ export const UserManagementView: React.FC = () => {
 
   const stats = useMemo(() => {
     const total = managedUsers.length;
-    const ativos = managedUsers.filter(u => u.status === 'Ativo').length;
-    const bloqueados = managedUsers.filter(u => u.status === 'Inativo').length;
-    const convitesAtivos = userInvites.filter(i => i.status === 'Ativo').length;
+    const ativos = managedUsers.filter((u) => u.status === 'Ativo').length;
+    const bloqueados = managedUsers.filter((u) => u.status === 'Inativo').length;
+    const convitesAtivos = userInvites.filter((i) => i.status === 'Ativo').length;
     return { total, ativos, bloqueados, convitesAtivos };
   }, [managedUsers, userInvites]);
 
   const adminActiveInvite = useMemo(
-    () => userInvites.find(i => i.userId === currentUser.id && i.status === 'Ativo') || null,
+    () => userInvites.find((i) => i.userId === currentUser.id && i.status === 'Ativo') || null,
     [userInvites, currentUser.id]
   );
 
   const filteredUsers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return managedUsers.filter(u => {
+    return managedUsers.filter((u) => {
       if (filterStatus !== 'ALL' && u.status !== filterStatus) return false;
-      if (filterFarm !== 'ALL_FILTER' && u.farmScope !== filterFarm) return false;
+      if (filterFarm !== 'ALL_FILTER') {
+        const resolved = resolveAllowedFarmIds(u, allFarms);
+        if (filterFarm === 'ALL') {
+          if (resolved !== null) return false;
+        } else {
+          if (resolved !== null && !resolved.includes(filterFarm)) return false;
+        }
+      }
       if (q) {
-        const hay = `${u.name} ${u.login || ''} ${u.jobTitle || ''} ${u.farmAssigned || ''} ${u.role}`.toLowerCase();
+        const farmText = formatFarmScopeSummary(u, allFarms);
+        const hay = `${u.name} ${u.login || ''} ${u.jobTitle || ''} ${farmText} ${u.role} ${u.authorizationNotes || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [managedUsers, searchTerm, filterFarm, filterStatus]);
+  }, [managedUsers, searchTerm, filterFarm, filterStatus, allFarms]);
 
   if (!isAdmin) {
     return (
@@ -173,10 +200,13 @@ export const UserManagementView: React.FC = () => {
     setFormName('');
     setFormRole('Operador');
     setFormJobTitle('');
-    setFormFarmScope(allFarms[0]?.id || 'ALL');
+    setFormAllFarms(false);
+    setFormAllowedFarmIds(allFarms[0] ? [allFarms[0].id] : []);
+    setFormAuthorizationNotes('');
     setFormStatus('Ativo');
     setFormExpiresInHours(0);
     setFormPermissions(getDefaultPermissionsForRole('Operador'));
+    setCopySourceUserId('');
     setIsUserModalOpen(true);
   };
 
@@ -185,9 +215,18 @@ export const UserManagementView: React.FC = () => {
     setFormName(user.name);
     setFormRole(user.role);
     setFormJobTitle(user.jobTitle || '');
-    setFormFarmScope(user.farmScope || 'ALL');
+    const resolved = resolveAllowedFarmIds(user, allFarms);
+    if (resolved === null) {
+      setFormAllFarms(true);
+      setFormAllowedFarmIds(allFarms.map((f) => f.id));
+    } else {
+      setFormAllFarms(false);
+      setFormAllowedFarmIds(resolved);
+    }
+    setFormAuthorizationNotes(user.authorizationNotes || '');
     setFormStatus(user.status);
     setFormPermissions(normalizePermissions(user.role, user.permissions));
+    setCopySourceUserId('');
     setIsUserModalOpen(true);
   };
 
@@ -195,29 +234,92 @@ export const UserManagementView: React.FC = () => {
     setFormRole(role);
     setFormPermissions(getDefaultPermissionsForRole(role));
     if (role === 'Administrador') {
-      setFormFarmScope('ALL');
+      setFormAllFarms(true);
+      setFormAllowedFarmIds(allFarms.map((f) => f.id));
     }
+  };
+
+  const handleToggleFarmSelection = (farmId: string) => {
+    setFormAllFarms(false);
+    setFormAllowedFarmIds((prev) =>
+      prev.includes(farmId) ? prev.filter((id) => id !== farmId) : [...prev, farmId]
+    );
+  };
+
+  const handleCopyFromUser = (sourceId: string) => {
+    setCopySourceUserId(sourceId);
+    if (!sourceId) return;
+    const source = managedUsers.find((u) => u.id === sourceId);
+    if (!source) return;
+    setFormPermissions(normalizePermissions(formRole, source.permissions));
+    const resolved = resolveAllowedFarmIds(source, allFarms);
+    if (resolved === null) {
+      setFormAllFarms(true);
+      setFormAllowedFarmIds(allFarms.map((f) => f.id));
+    } else {
+      setFormAllFarms(false);
+      setFormAllowedFarmIds(resolved);
+    }
+    if (source.authorizationNotes && !formAuthorizationNotes.trim()) {
+      setFormAuthorizationNotes(source.authorizationNotes);
+    }
+    showToast('info', 'Permissões copiadas', `Modelo importado de ${source.name}.`);
   };
 
   const togglePermission = (key: UserPermissionKey) => {
     if (key === 'access_user_management' && formRole !== 'Administrador') {
       return;
     }
-    setFormPermissions(prev => ({
+    setFormPermissions((prev) => ({
       ...prev,
       [key]: !prev[key],
     }));
   };
 
+  const setCategoryPermissions = (category: string, enabled: boolean) => {
+    const keys = PERMISSION_DEFINITIONS.filter((d) => d.category === category).map((d) => d.key);
+    setFormPermissions((prev) => {
+      const next = { ...prev };
+      keys.forEach((k) => {
+        if (k === 'access_user_management' && formRole !== 'Administrador') {
+          next[k] = false;
+        } else {
+          next[k] = enabled;
+        }
+      });
+      return next;
+    });
+  };
+
   const handleSaveUserSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formAllFarms && formAllowedFarmIds.length === 0) {
+      showToast(
+        'error',
+        'Selecione ao menos uma fazenda',
+        'Marque pelo menos 1 fazenda autorizada ou habilite Acesso Global.'
+      );
+      return;
+    }
+
+    const isGlobal =
+      formAllFarms || (allFarms.length > 0 && formAllowedFarmIds.length >= allFarms.length);
+    const derivedAllowedIds = isGlobal ? allFarms.map((f) => f.id) : formAllowedFarmIds;
+    const derivedScope = isGlobal
+      ? 'ALL'
+      : derivedAllowedIds.length === 1
+        ? derivedAllowedIds[0]
+        : 'CUSTOM';
+
     setIsSavingUser(true);
     const res = await saveManagedUser({
       id: editingUser?.id,
       name: formName,
       role: formRole,
       jobTitle: formJobTitle,
-      farmScope: formFarmScope,
+      farmScope: derivedScope,
+      allowedFarmIds: derivedAllowedIds,
+      authorizationNotes: formAuthorizationNotes.trim() || undefined,
       status: formStatus,
       permissions: formPermissions,
       ...(!editingUser ? { expiresInHours: formExpiresInHours } : {}),
@@ -225,7 +327,6 @@ export const UserManagementView: React.FC = () => {
     setIsSavingUser(false);
     if (res.success) {
       setIsUserModalOpen(false);
-      // Ao criar novo usuário ativo, abre automaticamente o modal com seu QR Code e Link pronto
       if (!editingUser && res.user && res.invite) {
         setQrModalUser(res.user);
         setActiveInvite(res.invite);
@@ -235,7 +336,7 @@ export const UserManagementView: React.FC = () => {
 
   const handleOpenQrForUser = async (user: UserProfile) => {
     setQrModalUser(user);
-    const existingActive = userInvites.find(i => i.userId === user.id && i.status === 'Ativo');
+    const existingActive = userInvites.find((i) => i.userId === user.id && i.status === 'Ativo');
     if (existingActive) {
       setActiveInvite(existingActive);
       return;
@@ -278,8 +379,12 @@ export const UserManagementView: React.FC = () => {
     document.body.removeChild(link);
   };
 
-  const countActivePermissions = (perms: UserPermissions) =>
-    Object.values(perms).filter(Boolean).length;
+  const countActivePermissions = (perms: UserPermissions, role: UserRole) => {
+    const normalized = normalizePermissions(role, perms);
+    return ALL_PERMISSION_KEYS.filter((k) => Boolean(normalized[k])).length;
+  };
+
+  const totalPermCount = ALL_PERMISSION_KEYS.length;
 
   return (
     <div className="space-y-6 text-[#1E120D]">
@@ -288,13 +393,13 @@ export const UserManagementView: React.FC = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold text-[#8E1057] uppercase tracking-wider mb-1">
             <ShieldCheck className="w-4 h-4 text-[#D65F95]" />
-            Administração & Segurança de Acesso
+            Administração & Autorizações Personalizadas
           </div>
           <h2 className="text-xl font-extrabold text-[#1E120D] tracking-tight">
-            Usuários e Acessos
+            Usuários, Permissões & Nuvem Firebase
           </h2>
           <p className="text-xs text-[#1E120D]/65 mt-0.5">
-            Controle quem entra no Plasticultura Fazendas, permissões por módulo, restrição por fazenda, convites por QR Code e publicação PWA.
+            Controle quem entra por QR Code ou Link, personalize acessos por fazenda e módulo (19 permissões) e mantenha tudo salvo no Firebase.
           </p>
         </div>
 
@@ -343,43 +448,120 @@ export const UserManagementView: React.FC = () => {
         </div>
       </div>
 
-      {/* Cartão de Acesso Exclusivo da Administradora (QR Code & Link) */}
-      <div className="bg-gradient-to-r from-[#4A072E] to-[#8E1057] text-white rounded-2xl p-4 sm:p-5 shadow-sm border border-[#D65F95]/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-pink-200">
-            <QrCode className="w-3.5 h-3.5" />
-            Meu Acesso de Administradora (Sem E-mail)
+      {/* Cartões: Nuvem Firebase + QR Code Exclusivo da Administradora */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {/* Firebase Cloud Persistence Card */}
+        <div className="bg-white border border-[#F0E4EB] rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#8E1057]">
+              {firebaseUser ? (
+                <Cloud className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <CloudOff className="w-4 h-4 text-[#8E1057]" />
+              )}
+              <span>Persistência em Nuvem (Firebase Firestore)</span>
+            </div>
+            <h3 className="text-sm sm:text-base font-extrabold text-[#1E120D]">
+              {firebaseSyncStatus === 'synced'
+                ? 'Sincronização em Tempo Real Ativa'
+                : firebaseSyncStatus === 'syncing'
+                  ? 'Sincronizando dados com o Firebase...'
+                  : firebaseSyncStatus === 'error'
+                    ? 'Atenção na Conexão com o Firebase'
+                    : 'Conecte para Salvar Tudo Permanentemente na Nuvem'}
+            </h3>
+            <p className="text-xs text-[#1E120D]/70 leading-relaxed">
+              {firebaseUser ? (
+                <>
+                  Conectado como <strong>{firebaseUser.email || firebaseUser.displayName}</strong>.
+                  Todas as alterações em parcelas, estoque, instalações, retiradas, atividades e usuários ficam salvas no banco Firebase.
+                </>
+              ) : (
+                <>
+                  O login diário continua <strong>exclusivo por QR Code ou Link</strong>. Conecte sua conta Google de administradora (<strong>larissaplasticultura@gmail.com</strong>) uma vez para ativar o salvamento automático em nuvem.
+                </>
+              )}
+            </p>
+            {firebaseSyncError && (
+              <p className="text-[11px] text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                {firebaseSyncError}
+              </p>
+            )}
           </div>
-          <h3 className="text-sm sm:text-base font-extrabold text-white">
-            Entre no sistema somente pelo seu QR Code ou Link exclusivo
-          </h3>
-          <p className="text-xs text-pink-100/85">
-            {adminActiveInvite
-              ? adminActiveInvite.neverExpires
-                ? 'Seu link de acesso permanente está ativo. Guarde-o ou escaneie o QR Code quando trocar de aparelho.'
-                : `Seu link atual está ativo até ${new Date(adminActiveInvite.expiresAt!).toLocaleString('pt-BR')}.`
-              : 'Gere agora seu QR Code e Link exclusivo de Administradora.'}
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!firebaseUser ? (
+              <button
+                type="button"
+                onClick={() => void connectFirebaseCloud()}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#8E1057] hover:bg-[#750D48] text-white text-xs font-extrabold flex items-center gap-2 shadow-xs transition"
+              >
+                <Cloud className="w-4 h-4" />
+                <span>Conectar Google ao Firebase</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void syncNowToFirebase()}
+                  disabled={firebaseSyncStatus === 'syncing'}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#8E1057] hover:bg-[#750D48] disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${firebaseSyncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                  />
+                  <span>Sincronizar Agora</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void disconnectFirebaseCloud()}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#F0E4EB] hover:bg-[#FAF6F8] text-[#1E120D]/75 text-xs font-semibold transition"
+                >
+                  Desconectar Nuvem
+                </button>
+              </>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {adminActiveInvite && (
+
+        {/* Cartão de Acesso Exclusivo da Administradora (QR Code & Link) */}
+        <div className="bg-gradient-to-r from-[#4A072E] to-[#8E1057] text-white rounded-2xl p-4 sm:p-5 shadow-sm border border-[#D65F95]/30 flex flex-col justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-pink-200">
+              <QrCode className="w-3.5 h-3.5" />
+              Meu Acesso de Administradora (Sem E-mail)
+            </div>
+            <h3 className="text-sm sm:text-base font-extrabold text-white">
+              Entre no sistema somente pelo seu QR Code ou Link exclusivo
+            </h3>
+            <p className="text-xs text-pink-100/85">
+              {adminActiveInvite
+                ? adminActiveInvite.neverExpires
+                  ? 'Seu link de acesso permanente está ativo. Guarde-o ou escaneie o QR Code quando trocar de aparelho.'
+                  : `Seu link atual está ativo até ${new Date(adminActiveInvite.expiresAt!).toLocaleString('pt-BR')}.`
+                : 'Gere agora seu QR Code e Link exclusivo de Administradora.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {adminActiveInvite && (
+              <button
+                type="button"
+                onClick={() => copyToClipboard(adminActiveInvite.url, 'Seu link de Administradora')}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold flex items-center gap-1.5 transition"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copiar Meu Link</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => copyToClipboard(adminActiveInvite.url, 'Seu link de Administradora')}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold flex items-center gap-1.5 transition"
+              onClick={() => handleOpenQrForUser(currentUser)}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-white text-[#4A072E] hover:bg-pink-50 text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition"
             >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copiar Meu Link</span>
+              <QrCode className="w-4 h-4" />
+              <span>{adminActiveInvite ? 'Ver Meu QR Code' : 'Gerar Meu QR Code'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => handleOpenQrForUser(currentUser)}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-white text-[#4A072E] hover:bg-pink-50 text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition"
-          >
-            <QrCode className="w-4 h-4" />
-            <span>{adminActiveInvite ? 'Ver Meu QR Code' : 'Gerar Meu QR Code'}</span>
-          </button>
+          </div>
         </div>
       </div>
 
@@ -433,7 +615,7 @@ export const UserManagementView: React.FC = () => {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar por nome, cargo ou fazenda..."
+                placeholder="Buscar por nome, cargo, fazenda ou observação..."
                 className="w-full min-h-[42px] bg-[#FAF6F8] border border-[#F0E4EB] rounded-xl pl-9 pr-3 text-xs focus:outline-none focus:ring-2 focus:ring-[#8E1057]"
               />
             </div>
@@ -445,7 +627,7 @@ export const UserManagementView: React.FC = () => {
             >
               <option value="ALL_FILTER">Todas as Fazendas (Filtro)</option>
               <option value="ALL">Acesso Global (4 Fazendas)</option>
-              {allFarms.map(f => (
+              {allFarms.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name} ({f.code})
                 </option>
@@ -467,7 +649,9 @@ export const UserManagementView: React.FC = () => {
             <div className="p-8 text-center text-xs text-[#1E120D]/60">Carregando usuários...</div>
           ) : filteredUsers.length === 0 ? (
             <div className="p-8 text-center space-y-3">
-              <p className="text-xs text-[#1E120D]/60">Nenhum usuário encontrado para os filtros aplicados.</p>
+              <p className="text-xs text-[#1E120D]/60">
+                Nenhum usuário encontrado para os filtros aplicados.
+              </p>
               <button
                 type="button"
                 onClick={openCreateUserModal}
@@ -485,17 +669,21 @@ export const UserManagementView: React.FC = () => {
                     <tr>
                       <th className="py-3 px-4">Usuário</th>
                       <th className="py-3 px-4">Cargo / Perfil</th>
-                      <th className="py-3 px-4">Fazenda Vinculada</th>
-                      <th className="py-3 px-4">Permissões</th>
+                      <th className="py-3 px-4">Fazendas Liberadas</th>
+                      <th className="py-3 px-4">Autorizações</th>
                       <th className="py-3 px-4">Status</th>
                       <th className="py-3 px-4 text-right">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F0E4EB]">
-                    {filteredUsers.map(u => {
-                      const activePermsCount = countActivePermissions(u.permissions);
+                    {filteredUsers.map((u) => {
+                      const activePermsCount = countActivePermissions(u.permissions, u.role);
+                      const normalized = normalizePermissions(u.role, u.permissions);
                       const isSelf = u.id === currentUser.id;
-                      const activeUserLink = userInvites.find(i => i.userId === u.id && i.status === 'Ativo');
+                      const activeUserLink = userInvites.find(
+                        (i) => i.userId === u.id && i.status === 'Ativo'
+                      );
+                      const farmSummary = formatFarmScopeSummary(u, allFarms);
                       return (
                         <tr key={u.id} className="hover:bg-[#FAF6F8]/60 transition">
                           <td className="py-3.5 px-4">
@@ -519,22 +707,31 @@ export const UserManagementView: React.FC = () => {
                           </td>
                           <td className="py-3.5 px-4">
                             <div className="font-bold text-[#1E120D]">{u.role}</div>
-                            <div className="text-[11px] text-[#1E120D]/60">{u.jobTitle || 'Função padrão'}</div>
+                            <div className="text-[11px] text-[#1E120D]/60">
+                              {u.jobTitle || 'Função padrão'}
+                            </div>
                           </td>
-                          <td className="py-3.5 px-4">
-                            <span className="font-semibold text-[#8E1057]">
-                              {u.farmScope === 'ALL'
-                                ? 'Todas as Fazendas'
-                                : allFarms.find(f => f.id === u.farmScope)?.name || u.farmAssigned || u.farmScope}
+                          <td className="py-3.5 px-4 max-w-[220px]">
+                            <span className="font-semibold text-[#8E1057] block truncate" title={farmSummary}>
+                              {farmSummary}
                             </span>
+                            {u.authorizationNotes && (
+                              <span
+                                className="text-[11px] text-[#1E120D]/60 block truncate mt-0.5"
+                                title={u.authorizationNotes}
+                              >
+                                {u.authorizationNotes}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3.5 px-4">
                             <div className="font-semibold text-[#1E120D] tabular-nums">
-                              {activePermsCount} de 9 acessos
+                              {activePermsCount} de {totalPermCount} permissões
                             </div>
                             <div className="text-[11px] text-[#1E120D]/60">
-                              {u.permissions.edit_records ? 'Edição' : 'Leitura'} ·{' '}
-                              {u.permissions.access_reports ? 'Relatórios' : 'Sem relatórios'}
+                              {normalized.view_financial_values ? 'Vê R$' : 'Sem R$'} ·{' '}
+                              {normalized.edit_records ? 'Edita' : 'Leitura'} ·{' '}
+                              {normalized.export_reports ? 'Exporta' : 'Sem exportação'}
                             </div>
                           </td>
                           <td className="py-3.5 px-4">
@@ -573,7 +770,10 @@ export const UserManagementView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  toggleManagedUserStatus(u.id, u.status === 'Ativo' ? 'Inativo' : 'Ativo')
+                                  toggleManagedUserStatus(
+                                    u.id,
+                                    u.status === 'Ativo' ? 'Inativo' : 'Ativo'
+                                  )
                                 }
                                 disabled={isSelf && u.status === 'Ativo'}
                                 className={`min-h-[36px] p-2 rounded-lg transition disabled:opacity-40 ${
@@ -583,7 +783,11 @@ export const UserManagementView: React.FC = () => {
                                 }`}
                                 title={u.status === 'Ativo' ? 'Bloquear usuário' : 'Ativar usuário'}
                               >
-                                {u.status === 'Ativo' ? <Ban className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                                {u.status === 'Ativo' ? (
+                                  <Ban className="w-4 h-4" />
+                                ) : (
+                                  <Unlock className="w-4 h-4" />
+                                )}
                               </button>
                               <button
                                 type="button"
@@ -605,9 +809,12 @@ export const UserManagementView: React.FC = () => {
 
               {/* Mobile Card List */}
               <div className="md:hidden divide-y divide-[#F0E4EB]">
-                {filteredUsers.map(u => {
+                {filteredUsers.map((u) => {
                   const isSelf = u.id === currentUser.id;
-                  const activeUserLink = userInvites.find(i => i.userId === u.id && i.status === 'Ativo');
+                  const activeUserLink = userInvites.find(
+                    (i) => i.userId === u.id && i.status === 'Ativo'
+                  );
+                  const activePermsCount = countActivePermissions(u.permissions, u.role);
                   return (
                     <div key={u.id} className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-2">
@@ -616,9 +823,7 @@ export const UserManagementView: React.FC = () => {
                             {u.name} {isSelf ? '· Você' : ''}
                           </h4>
                           <p className="text-xs text-[#1E120D]/65">
-                            {activeUserLink
-                              ? 'QR Code / Link ativo'
-                              : 'Sem link ativo gerado'}
+                            {activeUserLink ? 'QR Code / Link ativo' : 'Sem link ativo gerado'}
                           </p>
                         </div>
                         <span
@@ -634,14 +839,16 @@ export const UserManagementView: React.FC = () => {
                           <strong>{u.role}</strong> · {u.jobTitle || 'Função padrão'}
                         </div>
                         <div className="text-[#8E1057] font-semibold">
-                          Fazenda:{' '}
-                          {u.farmScope === 'ALL'
-                            ? 'Todas as Fazendas'
-                            : allFarms.find(f => f.id === u.farmScope)?.name || u.farmAssigned}
+                          Fazendas: {formatFarmScopeSummary(u, allFarms)}
                         </div>
                         <div className="tabular-nums">
-                          {countActivePermissions(u.permissions)} de 9 permissões ativas
+                          {activePermsCount} de {totalPermCount} permissões ativas
                         </div>
+                        {u.authorizationNotes && (
+                          <div className="text-[11px] text-[#1E120D]/60 italic">
+                            Obs.: {u.authorizationNotes}
+                          </div>
+                        )}
                       </div>
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <button
@@ -664,7 +871,10 @@ export const UserManagementView: React.FC = () => {
                           type="button"
                           disabled={isSelf && u.status === 'Ativo'}
                           onClick={() =>
-                            toggleManagedUserStatus(u.id, u.status === 'Ativo' ? 'Inativo' : 'Ativo')
+                            toggleManagedUserStatus(
+                              u.id,
+                              u.status === 'Ativo' ? 'Inativo' : 'Ativo'
+                            )
                           }
                           className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-[#F0E4EB] text-xs font-semibold text-amber-800 disabled:opacity-40"
                         >
@@ -701,13 +911,13 @@ export const UserManagementView: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {managedUsers.filter(u => u.status === 'Ativo').length > 0 && (
+              {managedUsers.filter((u) => u.status === 'Ativo').length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     const firstActive =
-                      managedUsers.find(u => u.status === 'Ativo' && u.id === currentUser.id) ||
-                      managedUsers.find(u => u.status === 'Ativo');
+                      managedUsers.find((u) => u.status === 'Ativo' && u.id === currentUser.id) ||
+                      managedUsers.find((u) => u.status === 'Ativo');
                     if (firstActive) handleOpenQrForUser(firstActive);
                   }}
                   className="min-h-[42px] px-4 py-2 rounded-xl bg-[#8E1057] hover:bg-[#750D48] text-white text-xs font-bold flex items-center gap-2 transition"
@@ -729,8 +939,8 @@ export const UserManagementView: React.FC = () => {
             </div>
           ) : (
             <div className="divide-y divide-[#F0E4EB]">
-              {userInvites.map(inv => {
-                const owner = managedUsers.find(u => u.id === inv.userId);
+              {userInvites.map((inv) => {
+                const owner = managedUsers.find((u) => u.id === inv.userId);
                 return (
                   <div
                     key={inv.id}
@@ -912,17 +1122,17 @@ export const UserManagementView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL CADASTRO / EDIÇÃO + PERMISSÕES INDIVIDUAIS */}
+      {/* MODAL CADASTRO / EDIÇÃO + AUTORIZAÇÕES PERSONALIZADAS */}
       {isUserModalOpen && (
         <div className="fixed inset-0 bg-[#1E120D]/70 z-50 flex items-center justify-center p-4 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-[#F0E4EB] my-8 overflow-hidden">
+          <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-[#F0E4EB] my-8 overflow-hidden">
             <div className="p-5 border-b border-[#F0E4EB] flex items-center justify-between bg-[#FAF6F8]">
               <div>
                 <h3 className="text-base font-extrabold text-[#1E120D]">
                   {editingUser ? `Editar Usuário — ${editingUser.name}` : 'Cadastrar Novo Usuário'}
                 </h3>
                 <p className="text-xs text-[#1E120D]/60">
-                  Defina dados de identificação, fazenda vinculada e permissões individuais por módulo.
+                  Personalize exatamente quais fazendas, informações financeiras e ações este usuário poderá acessar.
                 </p>
               </div>
               <button
@@ -935,8 +1145,11 @@ export const UserManagementView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveUserSubmit} className="p-5 space-y-5 max-h-[78vh] overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+            <form
+              onSubmit={handleSaveUserSubmit}
+              className="p-5 space-y-5 max-h-[80vh] overflow-y-auto"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
                 <div>
                   <label className="block font-bold text-[#1E120D] mb-1">Nome Completo *</label>
                   <input
@@ -959,7 +1172,7 @@ export const UserManagementView: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-[#1E120D] mb-1">Perfil de Acesso *</label>
+                  <label className="block font-bold text-[#1E120D] mb-1">Perfil Base *</label>
                   <select
                     value={formRole}
                     onChange={(e) => handleRoleChange(e.target.value as UserRole)}
@@ -968,21 +1181,6 @@ export const UserManagementView: React.FC = () => {
                     <option value="Operador">Operador</option>
                     <option value="Gestor">Gestor</option>
                     <option value="Administrador">Administrador</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-[#1E120D] mb-1">Fazenda Vinculada *</label>
-                  <select
-                    value={formFarmScope}
-                    onChange={(e) => setFormFarmScope(e.target.value)}
-                    className="w-full min-h-[42px] bg-[#FAF6F8] border border-[#F0E4EB] rounded-xl px-3 font-semibold focus:outline-none focus:ring-2 focus:ring-[#8E1057]"
-                  >
-                    <option value="ALL">Todas as Fazendas (Acesso Global)</option>
-                    {allFarms.map(f => (
-                      <option key={f.id} value={f.id}>
-                        Somente {f.name} ({f.code})
-                      </option>
-                    ))}
                   </select>
                 </div>
                 <div>
@@ -1006,7 +1204,7 @@ export const UserManagementView: React.FC = () => {
                       onChange={(e) => setFormExpiresInHours(Number(e.target.value))}
                       className="w-full min-h-[42px] bg-[#FAF6F8] border border-[#F0E4EB] rounded-xl px-3 font-semibold focus:outline-none focus:ring-2 focus:ring-[#8E1057]"
                     >
-                      {EXPIRATION_OPTIONS.map(opt => (
+                      {EXPIRATION_OPTIONS.map((opt) => (
                         <option key={opt.hours} value={opt.hours}>
                           {opt.label}
                         </option>
@@ -1014,6 +1212,212 @@ export const UserManagementView: React.FC = () => {
                     </select>
                   </div>
                 )}
+                <div>
+                  <label className="block font-bold text-[#1E120D] mb-1">
+                    Copiar Permissões de Outro Usuário
+                  </label>
+                  <select
+                    value={copySourceUserId}
+                    onChange={(e) => handleCopyFromUser(e.target.value)}
+                    className="w-full min-h-[42px] bg-[#FAF6F8] border border-[#F0E4EB] rounded-xl px-3 font-medium focus:outline-none focus:ring-2 focus:ring-[#8E1057]"
+                  >
+                    <option value="">Selecionar modelo...</option>
+                    {managedUsers
+                      .filter((u) => u.id !== editingUser?.id)
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.role})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Seleção Multi-Fazenda Personalizada */}
+              <div className="p-4 rounded-2xl bg-[#FAF6F8] border border-[#F0E4EB] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#8E1057] flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4" />
+                      Fazendas Autorizadas (1, várias ou todas)
+                    </h4>
+                    <p className="text-[11px] text-[#1E120D]/60">
+                      Escolha exatamente em quais fazendas este usuário pode visualizar e operar.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-[#D65F95]/40 text-xs font-bold text-[#8E1057] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formAllFarms}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFormAllFarms(checked);
+                        if (checked) {
+                          setFormAllowedFarmIds(allFarms.map((f) => f.id));
+                        }
+                      }}
+                      className="w-4 h-4 accent-[#8E1057]"
+                    />
+                    <span>Todas as Fazendas (Global)</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {allFarms.map((farm) => {
+                    const checked = formAllFarms || formAllowedFarmIds.includes(farm.id);
+                    return (
+                      <label
+                        key={farm.id}
+                        className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition ${
+                          checked
+                            ? 'bg-white border-[#8E1057]/60 font-bold text-[#1E120D] shadow-2xs'
+                            : 'bg-white/60 border-[#F0E4EB] text-[#1E120D]/70 hover:bg-white'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggleFarmSelection(farm.id)}
+                          className="w-4 h-4 accent-[#8E1057]"
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate">{farm.name}</div>
+                          <div className="text-[10px] text-[#8E1057] font-semibold">
+                            Código: {farm.code}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Presets Personalizados & Matriz Completa de 19 Permissões */}
+              <div className="pt-2 space-y-4">
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#8E1057] flex items-center gap-1.5">
+                        <Shield className="w-4 h-4" />
+                        Autorizações Granulares ({countActivePermissions(formPermissions, formRole)} de {totalPermCount} ativas)
+                      </h4>
+                      <p className="text-[11px] text-[#1E120D]/60">
+                        Use um modelo rápido abaixo ou personalize cada permissão individualmente por categoria.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {PERMISSION_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setFormRole(preset.role);
+                          setFormPermissions(preset.permissions);
+                          if (preset.role === 'Administrador') {
+                            setFormAllFarms(true);
+                            setFormAllowedFarmIds(allFarms.map((f) => f.id));
+                          }
+                        }}
+                        title={preset.description}
+                        className="px-3 py-1.5 rounded-xl border border-[#F0E4EB] bg-[#FAF6F8] hover:bg-[#F0E4EB] text-[11px] font-bold text-[#1E120D] flex items-center gap-1.5 transition"
+                      >
+                        <Sparkles className="w-3 h-3 text-[#8E1057]" />
+                        <span>{preset.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  {PERMISSION_CATEGORIES.map((category) => {
+                    const defs = PERMISSION_DEFINITIONS.filter((d) => d.category === category);
+                    return (
+                      <div
+                        key={category}
+                        className="border border-[#F0E4EB] rounded-2xl p-3.5 space-y-2.5 bg-white"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#F0E4EB]">
+                          <span className="text-xs font-extrabold text-[#1E120D] uppercase tracking-wider">
+                            {category}
+                          </span>
+                          <div className="flex items-center gap-2 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => setCategoryPermissions(category, true)}
+                              className="text-[#8E1057] hover:underline font-bold"
+                            >
+                              Marcar tudo
+                            </button>
+                            <span className="text-[#1E120D]/30">|</span>
+                            <button
+                              type="button"
+                              onClick={() => setCategoryPermissions(category, false)}
+                              className="text-[#1E120D]/60 hover:underline font-semibold"
+                            >
+                              Limpar
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {defs.map((perm) => {
+                            const lockedByRole =
+                              perm.key === 'access_user_management' && formRole !== 'Administrador';
+                            const checked = lockedByRole ? false : Boolean(formPermissions[perm.key]);
+                            return (
+                              <label
+                                key={perm.key}
+                                className={`flex items-start gap-3 p-3 rounded-xl border transition cursor-pointer ${
+                                  lockedByRole
+                                    ? 'bg-stone-50 border-stone-200 opacity-60 cursor-not-allowed'
+                                    : checked
+                                      ? 'bg-[#FAF6F8] border-[#8E1057]/50'
+                                      : 'bg-white border-[#F0E4EB] hover:border-[#D65F95]/40'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={lockedByRole}
+                                  onChange={() => togglePermission(perm.key)}
+                                  className="mt-0.5 w-4 h-4 accent-[#8E1057]"
+                                />
+                                <div className="text-xs">
+                                  <div className="font-bold text-[#1E120D]">
+                                    {perm.label}{' '}
+                                    <span className="font-normal text-[#8E1057]">
+                                      · {perm.module}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-[#1E120D]/60 mt-0.5 leading-snug">
+                                    {perm.description}
+                                  </p>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Notas de Autorização */}
+              <div className="text-xs">
+                <label className="block font-bold text-[#1E120D] mb-1">
+                  Observações da Autorização (opcional)
+                </label>
+                <textarea
+                  value={formAuthorizationNotes}
+                  onChange={(e) => setFormAuthorizationNotes(e.target.value)}
+                  rows={2}
+                  maxLength={500}
+                  placeholder="Ex: Liberado apenas para conferência de cobertura na Safra 2026 sem visualização de valores financeiros."
+                  className="w-full bg-[#FAF6F8] border border-[#F0E4EB] rounded-xl p-3 text-xs focus:outline-none focus:ring-2 focus:ring-[#8E1057]"
+                />
               </div>
 
               {!editingUser && (
@@ -1024,70 +1428,6 @@ export const UserManagementView: React.FC = () => {
                   </span>
                 </div>
               )}
-
-              {/* Permissões Individuais */}
-              <div className="pt-4 border-t border-[#F0E4EB] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#8E1057] flex items-center gap-1.5">
-                      <Shield className="w-4 h-4" />
-                      Permissões Individuais por Módulo
-                    </h4>
-                    <p className="text-[11px] text-[#1E120D]/60">
-                      Marque exatamente quais funcionalidades este usuário poderá utilizar.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(['Operador', 'Gestor', 'Administrador'] as UserRole[]).map(preset => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setFormPermissions(getDefaultPermissionsForRole(preset))}
-                        className="px-2.5 py-1 rounded-lg border border-[#F0E4EB] bg-[#FAF6F8] hover:bg-[#F0E4EB] text-[11px] font-semibold text-[#1E120D]"
-                      >
-                        Padrão {preset}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {PERMISSION_DEFINITIONS.map(perm => {
-                    const lockedByRole =
-                      perm.key === 'access_user_management' && formRole !== 'Administrador';
-                    const checked = lockedByRole ? false : formPermissions[perm.key];
-                    return (
-                      <label
-                        key={perm.key}
-                        className={`flex items-start gap-3 p-3 rounded-xl border transition cursor-pointer ${
-                          lockedByRole
-                            ? 'bg-stone-50 border-stone-200 opacity-60 cursor-not-allowed'
-                            : checked
-                              ? 'bg-[#FAF6F8] border-[#8E1057]/50'
-                              : 'bg-white border-[#F0E4EB] hover:border-[#D65F95]/40'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={lockedByRole}
-                          onChange={() => togglePermission(perm.key)}
-                          className="mt-0.5 w-4 h-4 accent-[#8E1057]"
-                        />
-                        <div className="text-xs">
-                          <div className="font-bold text-[#1E120D]">
-                            {perm.label}{' '}
-                            <span className="font-normal text-[#8E1057]">· {perm.module}</span>
-                          </div>
-                          <p className="text-[11px] text-[#1E120D]/60 mt-0.5 leading-snug">
-                            {perm.description}
-                          </p>
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
 
               <div className="pt-4 border-t border-[#F0E4EB] flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
                 <button
@@ -1103,7 +1443,13 @@ export const UserManagementView: React.FC = () => {
                   className="min-h-[44px] px-5 py-2 rounded-xl bg-[#8E1057] hover:bg-[#750D48] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs"
                 >
                   <Check className="w-4 h-4" />
-                  <span>{isSavingUser ? 'Salvando...' : editingUser ? 'Salvar Alterações' : 'Cadastrar Usuário'}</span>
+                  <span>
+                    {isSavingUser
+                      ? 'Salvando...'
+                      : editingUser
+                        ? 'Salvar Autorizações'
+                        : 'Cadastrar e Gerar QR Code'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -1148,7 +1494,7 @@ export const UserManagementView: React.FC = () => {
                     onChange={(e) => setInviteValidityHours(Number(e.target.value))}
                     className="min-h-[38px] bg-white border border-[#F0E4EB] rounded-lg px-2.5 text-xs font-semibold"
                   >
-                    {EXPIRATION_OPTIONS.map(opt => (
+                    {EXPIRATION_OPTIONS.map((opt) => (
                       <option key={opt.hours} value={opt.hours}>
                         {opt.label}
                       </option>
@@ -1187,7 +1533,8 @@ export const UserManagementView: React.FC = () => {
                         <strong>Acesso Permanente (válido até revogar)</strong>
                       ) : (
                         <>
-                          Válido até <strong>{new Date(activeInvite.expiresAt).toLocaleString('pt-BR')}</strong>
+                          Válido até{' '}
+                          <strong>{new Date(activeInvite.expiresAt).toLocaleString('pt-BR')}</strong>
                         </>
                       )}
                     </p>
@@ -1198,7 +1545,9 @@ export const UserManagementView: React.FC = () => {
                       <Link2 className="w-3.5 h-3.5" />
                       <span>Link Direto de Acesso (sem e-mail)</span>
                     </div>
-                    <div className="font-mono text-[11px] text-[#1E120D] break-all">{activeInvite.url}</div>
+                    <div className="font-mono text-[11px] text-[#1E120D] break-all">
+                      {activeInvite.url}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1257,7 +1606,8 @@ export const UserManagementView: React.FC = () => {
               <div>
                 <h3 className="text-base font-extrabold text-[#1E120D]">Excluir Usuário</h3>
                 <p className="text-xs text-[#1E120D]/70 mt-1">
-                  Tem certeza de que deseja excluir <strong>{deletingUser.name}</strong> ({deletingUser.role})? Todos os links e QR Codes vinculados também serão removidos.
+                  Tem certeza de que deseja excluir <strong>{deletingUser.name}</strong> (
+                  {deletingUser.role})? Todos os links e QR Codes vinculados também serão removidos.
                 </p>
               </div>
             </div>

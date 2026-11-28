@@ -39,8 +39,12 @@ export const ReportsView: React.FC = () => {
     movements,
     serroplastRecords,
     farmAreaSummary,
+    hasPermission,
     showToast 
   } = useApp();
+
+  const canViewFinancial = hasPermission('view_financial_values');
+  const canExport = hasPermission('export_reports');
 
   const [selectedReport, setSelectedReport] = useState<ReportType>('FARM_AREA_SEPARATION');
   const [filterFarmId, setFilterFarmId] = useState<string>('all');
@@ -65,8 +69,12 @@ export const ReportsView: React.FC = () => {
         const mapped = filteredRows.map(r => ({
           fazenda: `${r.fazendaNome} (${r.sigla})`,
           areaComPlasticulturaHa: r.plasticultura.displayValue,
-          valorPorHectarePlasticulturaBrl: farmAreaSummary.coveredHectareValue,
-          valorTotalPlasticulturaBrl: r.plasticulturaValueBrl,
+          ...(canViewFinancial
+            ? {
+                valorPorHectarePlasticulturaBrl: farmAreaSummary.coveredHectareValue,
+                valorTotalPlasticulturaBrl: r.plasticulturaValueBrl,
+              }
+            : {}),
           parcelasPlasticultura: r.plasticultura.confirmedCount,
           pendentesPlasticultura: r.plasticultura.pendingCount,
           areaComEstruturaHa: r.estrutura.displayValue,
@@ -78,8 +86,12 @@ export const ReportsView: React.FC = () => {
           mapped.push({
             fazenda: 'TOTAL GERAL',
             areaComPlasticulturaHa: farmAreaSummary.totalGeral.plasticultura.displayValue,
-            valorPorHectarePlasticulturaBrl: farmAreaSummary.coveredHectareValue,
-            valorTotalPlasticulturaBrl: farmAreaSummary.totalGeral.plasticulturaValueBrl,
+            ...(canViewFinancial
+              ? {
+                  valorPorHectarePlasticulturaBrl: farmAreaSummary.coveredHectareValue,
+                  valorTotalPlasticulturaBrl: farmAreaSummary.totalGeral.plasticulturaValueBrl,
+                }
+              : {}),
             parcelasPlasticultura: farmAreaSummary.totalGeral.plasticultura.confirmedCount,
             pendentesPlasticultura: farmAreaSummary.totalGeral.plasticultura.pendingCount,
             areaComEstruturaHa: farmAreaSummary.totalGeral.estrutura.displayValue,
@@ -173,8 +185,12 @@ export const ReportsView: React.FC = () => {
               lote: item.batchNumber,
               condicao: item.condition,
               metrosDisponiveis: item.metersAvailable,
-              valorUnitario: item.costPerMeter,
-              valorTotal: item.metersAvailable * item.costPerMeter,
+              ...(canViewFinancial
+                ? {
+                    valorUnitario: item.costPerMeter,
+                    valorTotal: item.metersAvailable * item.costPerMeter,
+                  }
+                : {}),
               origem: item.originDetails || '-'
             };
           });
@@ -198,7 +214,7 @@ export const ReportsView: React.FC = () => {
               condicao: inst.conditionUsed,
               tipo: inst.isSubstitution ? 'Substituição' : 'Nova Instalação',
               metrosInstalados: inst.metersInstalled,
-              custoTotal: inst.totalCost,
+              ...(canViewFinancial ? { custoTotal: inst.totalCost } : {}),
               responsavel: inst.responsibleName,
               status: inst.status
             };
@@ -223,8 +239,12 @@ export const ReportsView: React.FC = () => {
               reaproveitavelMetros: rem.reusableMeters,
               descartadoMetros: rem.discardedMeters,
               taxaReuso: rem.totalMetersRemoved > 0 ? `${Math.round((rem.reusableMeters / rem.totalMetersRemoved) * 100)}%` : '0%',
-              valorEconomizado: rem.reusableValue,
-              prejuizoDescarte: rem.discardedValue,
+              ...(canViewFinancial
+                ? {
+                    valorEconomizado: rem.reusableValue,
+                    prejuizoDescarte: rem.discardedValue,
+                  }
+                : {}),
               loteGerado: rem.generatedBatchNumber,
               motivo: rem.reason,
               responsavel: rem.responsibleName
@@ -249,7 +269,7 @@ export const ReportsView: React.FC = () => {
               lote: mov.batchNumber,
               condicao: mov.condition,
               metros: mov.meters,
-              custoTotal: mov.totalCost,
+              ...(canViewFinancial ? { custoTotal: mov.totalCost } : {}),
               motivo: mov.reason,
               operador: `${mov.operatorName} (${mov.operatorRole})`
             };
@@ -259,7 +279,7 @@ export const ReportsView: React.FC = () => {
       default:
         return [];
     }
-  }, [selectedReport, filterFarmId, filterSector, filterSituation, parcels, stock, installations, removals, movements, farms, plastics, serroplastRecords, farmAreaSummary]);
+  }, [selectedReport, filterFarmId, filterSector, filterSituation, parcels, stock, installations, removals, movements, farms, plastics, serroplastRecords, farmAreaSummary, canViewFinancial]);
 
   const handleExportExcel = () => {
     try {
@@ -359,29 +379,35 @@ export const ReportsView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleExportExcel}
-            className="flex items-center gap-1.5 text-xs font-bold bg-[#8E1057] hover:bg-[#750D48] text-white px-3.5 py-2.5 rounded-xl transition shadow-xs"
-          >
-            <Download className="w-4 h-4" />
-            <span>Exportar Excel (.xlsx)</span>
-          </button>
-          <button
-            onClick={handleExportPdf}
-            className="flex items-center gap-1.5 text-xs font-bold bg-[#4A072E] hover:bg-[#5A0A37] text-white px-3.5 py-2.5 rounded-xl transition shadow-xs"
-          >
-            <FileText className="w-4 h-4 text-[#D65F95]" />
-            <span>Baixar PDF</span>
-          </button>
-          <button
-            onClick={() => window.print()}
-            className="flex items-center gap-1.5 text-xs font-semibold bg-stone-100 hover:bg-stone-200 text-stone-800 px-3 py-2.5 rounded-xl border border-stone-300 transition"
-            title="Imprimir relatório"
-          >
-            <Printer className="w-4 h-4" />
-          </button>
-        </div>
+        {canExport ? (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleExportExcel}
+              className="flex items-center gap-1.5 text-xs font-bold bg-[#8E1057] hover:bg-[#750D48] text-white px-3.5 py-2.5 rounded-xl transition shadow-xs"
+            >
+              <Download className="w-4 h-4" />
+              <span>Exportar Excel (.xlsx)</span>
+            </button>
+            <button
+              onClick={handleExportPdf}
+              className="flex items-center gap-1.5 text-xs font-bold bg-[#4A072E] hover:bg-[#5A0A37] text-white px-3.5 py-2.5 rounded-xl transition shadow-xs"
+            >
+              <FileText className="w-4 h-4 text-[#D65F95]" />
+              <span>Baixar PDF</span>
+            </button>
+            <button
+              onClick={() => window.print()}
+              className="flex items-center gap-1.5 text-xs font-semibold bg-stone-100 hover:bg-stone-200 text-stone-800 px-3 py-2.5 rounded-xl border border-stone-300 transition"
+              title="Imprimir relatório"
+            >
+              <Printer className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
+            Somente visualização (exportação restrita pelo perfil)
+          </div>
+        )}
       </div>
 
       {/* Modelos de Relatórios */}

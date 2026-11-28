@@ -1808,4 +1808,53 @@ export class AppStorageService {
       return { success: false, message: 'Falha ao processar arquivo: ' + String(err) };
     }
   }
+
+  static setFarmsFromCloud(list: Farm[]): void {
+    saveToStorage(STORAGE_KEYS.FARMS, list);
+  }
+  static setSectorsFromCloud(list: Sector[]): void {
+    saveToStorage(STORAGE_KEYS.SECTORS, list);
+  }
+  static setParcelsFromCloud(list: Parcel[]): void {
+    saveToStorage(STORAGE_KEYS.PARCELS, list);
+  }
+  static setPlasticsFromCloud(list: PlasticMaterial[]): void {
+    saveToStorage(STORAGE_KEYS.PLASTICS, list);
+  }
+  static setStockFromCloud(list: StockItem[]): void {
+    saveToStorage(STORAGE_KEYS.STOCK, list);
+  }
+  static setMovementsFromCloud(list: StockMovement[]): void {
+    saveToStorage(STORAGE_KEYS.MOVEMENTS, list);
+  }
+  static setInstallationsFromCloud(list: PlasticInstallation[]): void {
+    saveToStorage(STORAGE_KEYS.INSTALLATIONS, list);
+  }
+  static setRemovalsFromCloud(list: PlasticRemoval[]): void {
+    saveToStorage(STORAGE_KEYS.REMOVALS, list);
+  }
+  static setSerroplastFromCloud(list: SerroplastRecord[]): void {
+    saveToStorage(STORAGE_KEYS.SERROPLAST, list);
+  }
+  static setActivitiesFromCloud(list: PlasticultureActivity[]): void {
+    saveToStorage(STORAGE_KEYS.ACTIVITIES, list);
+  }
+  static setActivityTypesFromCloud(list: ActivityTypeItem[]): void {
+    saveToStorage(STORAGE_KEYS.ACTIVITY_TYPES, list);
+  }
+  static setPlanActivitiesFromCloud(list: PlasticulturePlanActivity[]): void {
+    saveToStorage(STORAGE_KEYS.PLASTICULTURE_PLAN_ACTIVITIES, list);
+  }
+  static setCatalogItemsFromCloud(list: PlasticultureCatalogItem[]): void {
+    saveToStorage(STORAGE_KEYS.PLASTICULTURE_CATALOG, list);
+  }
+  static setAuditLogsFromCloud(list: AuditLog[]): void {
+    saveToStorage(STORAGE_KEYS.AUDIT, list);
+  }
+  static setCoveredHectareValueFromCloud(val: number): void {
+    saveToStorage(STORAGE_KEYS.COVERED_HECTARE_VALUE, val);
+  }
+  static setUsersFromCloud(list: UserProfile[]): void {
+    saveToStorage(STORAGE_KEYS.USERS, list);
+  }
 }

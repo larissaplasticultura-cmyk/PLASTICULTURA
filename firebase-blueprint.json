@@ -1,0 +1,580 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Marks a Firebase Auth UID as a system administrator.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "workspaceId", "createdAt", "updatedAt"]
+    },
+    "ManagedUser": {
+      "title": "ManagedUser",
+      "description": "Application user profile with personalized multi-farm and granular module permissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "login": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["Administrador", "Gestor", "Operador"] },
+        "jobTitle": { "type": "string", "maxLength": 120 },
+        "farmScope": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "allowedFarmIds": { "type": "array" },
+        "farmAssigned": { "type": "string", "maxLength": 200 },
+        "authorizationNotes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["Ativo", "Inativo"] },
+        "permissions": { "type": "object" },
+        "lastLoginAt": { "type": "string", "maxLength": 64 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "name", "login", "role", "farmScope", "allowedFarmIds", "status", "permissions", "createdAt", "updatedAt"]
+    },
+    "AccessLink": {
+      "title": "AccessLink",
+      "description": "Passwordless QR Code and URL invite metadata linked to a managed user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userRole": { "type": "string", "enum": ["Administrador", "Gestor", "Operador"] },
+        "farmScope": { "type": "string", "maxLength": 64 },
+        "token": { "type": "string", "minLength": 8, "maxLength": 200 },
+        "url": { "type": "string", "maxLength": 500 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "neverExpires": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "revoked": { "type": "boolean" },
+        "revokedAt": { "type": "string", "maxLength": 64 },
+        "lastUsedAt": { "type": "string", "maxLength": 64 },
+        "useCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Ativo", "Expirado", "Revogado", "Utilizado"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "userId", "token", "neverExpires", "createdBy", "revoked", "status", "createdAt", "updatedAt"]
+    },
+    "WorkspaceSetting": {
+      "title": "WorkspaceSetting",
+      "description": "Shared operational settings such as covered hectare reference rate and initialization flag.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "coveredHectareValue": { "type": "number" },
+        "initialized": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "createdAt", "updatedAt"]
+    },
+    "Farm": {
+      "title": "Farm",
+      "description": "Registered El Ciruelo farm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "location": { "type": "string", "maxLength": 200 },
+        "totalHectares": { "type": "number" },
+        "serroplastHectares": { "type": "number" },
+        "manager": { "type": "string", "maxLength": 120 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "name", "code", "totalHectares", "createdAt", "updatedAt"]
+    },
+    "Sector": {
+      "title": "Sector",
+      "description": "Sector within a farm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "farmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "totalHectares": { "type": "number" },
+        "supervisorDefault": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "farmId", "name", "code", "createdAt", "updatedAt"]
+    },
+    "Parcel": {
+      "title": "Parcel",
+      "description": "Agricultural parcel belonging to a farm and sector, tracking plastic coverage and structure state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "farmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "farmCode": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sector": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sectorId": { "type": "string", "maxLength": 128 },
+        "parcelCode": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "supervisor": { "type": "string", "maxLength": 120 },
+        "variety": { "type": "string", "maxLength": 120 },
+        "hectares": { "type": "number" },
+        "situation": { "type": "string", "enum": ["Coberta", "Descoberta", "A Confirmar", "Em Substituição"] },
+        "structureStatus": { "type": "string", "enum": ["Com Estrutura", "Sem Estrutura", "Pendente de confirmação"] },
+        "structureNotes": { "type": "string", "maxLength": 500 },
+        "currentPlasticType": { "type": "string", "maxLength": 150 },
+        "currentPlasticId": { "type": "string", "maxLength": 128 },
+        "currentMetersCovered": { "type": "number" },
+        "coverageHistory": { "type": "array" },
+        "hasDuplicateFlag": { "type": "boolean" },
+        "duplicateNotes": { "type": "string", "maxLength": 500 },
+        "additionalInfo": { "type": "string", "maxLength": 500 },
+        "source": { "type": "string", "maxLength": 200 },
+        "lastAuditedAt": { "type": "string", "maxLength": 64 },
+        "lastAuditedBy": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "farmId", "farmCode", "farmName", "sector", "parcelCode", "hectares", "situation", "coverageHistory", "createdAt", "updatedAt"]
+    },
+    "PlasticMaterial": {
+      "title": "PlasticMaterial",
+      "description": "Catalog of agricultural plastic films.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "thicknessMicrons": { "type": "number" },
+        "widthMeters": { "type": "number" },
+        "color": { "type": "string", "maxLength": 60 },
+        "manufacturer": { "type": "string", "maxLength": 120 },
+        "rollLengthMeters": { "type": "number" },
+        "pricePerMeter": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "acquisitionDate": { "type": "string", "maxLength": 32 },
+        "lifespanExpectedMonths": { "type": "number" },
+        "minStockAlertMeters": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "name", "category", "thicknessMicrons", "pricePerMeter", "createdAt", "updatedAt"]
+    },
+    "StockItem": {
+      "title": "StockItem",
+      "description": "Plastic film warehouse batch balance per farm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "farmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plasticId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batchNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "condition": { "type": "string", "enum": ["NOVO", "REUTILIZADO"] },
+        "metersAvailable": { "type": "number" },
+        "costPerMeter": { "type": "number" },
+        "originDetails": { "type": "string", "maxLength": 300 },
+        "lastUpdated": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "farmId", "plasticId", "batchNumber", "condition", "metersAvailable", "costPerMeter", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Stock movement ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "farmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plasticId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batchNumber": { "type": "string", "maxLength": 80 },
+        "condition": { "type": "string", "enum": ["NOVO", "REUTILIZADO"] },
+        "meters": { "type": "number" },
+        "costPerMeter": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "destinationFarmId": { "type": "string", "maxLength": 128 },
+        "originFarmId": { "type": "string", "maxLength": 128 },
+        "parcelId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "operatorId": { "type": "string", "maxLength": 128 },
+        "operatorName": { "type": "string", "maxLength": 120 },
+        "operatorRole": { "type": "string", "enum": ["Administrador", "Gestor", "Operador"] },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "type", "farmId", "plasticId", "condition", "meters", "timestamp", "createdAt", "updatedAt"]
+    },
+    "PlasticInstallation": {
+      "title": "PlasticInstallation",
+      "description": "Field plastic installation or substitution record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "farmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sector": { "type": "string", "maxLength": 120 },
+        "parcelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "parcelCode": { "type": "string", "maxLength": 120 },
+        "plasticId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plasticName": { "type": "string", "maxLength": 150 },
+        "batchNumber": { "type": "string", "maxLength": 80 },
+        "conditionUsed": { "type": "string", "enum": ["NOVO", "REUTILIZADO"] },
+        "metersInstalled": { "type": "number" },
+        "costPerMeter": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "installationDate": { "type": "string", "maxLength": 32 },
+        "responsibleName": { "type": "string", "maxLength": 120 },
+        "isSubstitution": { "type": "boolean" },
+        "substitutedPlasticName": { "type": "string", "maxLength": 150 },
+        "status": { "type": "string", "enum": ["ATIVO", "CONCLUIDO_RETIRADO", "SUBSTITUIDO"] },
+        "metersActiveRemaining": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "registeredBy": { "type": "string", "maxLength": 120 },
+        "registeredRole": { "type": "string", "enum": ["Administrador", "Gestor", "Operador"] },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "farmId", "parcelId", "plasticId", "conditionUsed", "metersInstalled", "status", "metersActiveRemaining", "createdAt", "updatedAt"]
+    },
+    "PlasticRemoval": {
+      "title": "PlasticRemoval",
+      "description": "Field plastic removal, reuse, and discard record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "installationId": { "type": "string", "maxLength": 128 },
+        "farmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "parcelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plasticId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plasticName": { "type": "string", "maxLength": 150 },
+        "removalDate": { "type": "string", "maxLength": 32 },
+        "totalMetersRemoved": { "type": "number" },
+        "reusableMeters": { "type": "number" },
+        "discardedMeters": { "type": "number" },
+        "reusableValue": { "type": "number" },
+        "discardedValue": { "type": "number" },
+        "generatedBatchNumber": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 120 },
+        "responsibleName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "registeredBy": { "type": "string", "maxLength": 120 },
+        "registeredRole": { "type": "string", "enum": ["Administrador", "Gestor", "Operador"] },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "farmId", "parcelId", "plasticId", "totalMetersRemoved", "reusableMeters", "discardedMeters", "createdAt", "updatedAt"]
+    },
+    "SerroplastRecord": {
+      "title": "SerroplastRecord",
+      "description": "Official Serroplast historical area record per parcel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "sigla": { "type": "string", "enum": ["LAB", "BRU", "LBR", "VDU"] },
+        "fazendaNome": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "setorFazenda": { "type": "string", "maxLength": 120 },
+        "supervisor": { "type": "string", "maxLength": 120 },
+        "setorInterno": { "type": "string", "maxLength": 120 },
+        "parcela": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "variedade": { "type": "string", "maxLength": 120 },
+        "areaHa": { "type": "number" },
+        "situacao": { "type": "string", "maxLength": 80 },
+        "plasticulturaConfirmada": { "type": "string", "enum": ["Confirmado", "Não Possui", "Pendente de confirmação"] },
+        "estruturaConfirmada": { "type": "string", "enum": ["Confirmado", "Não Possui", "Pendente de confirmação"] },
+        "data1": { "type": "string", "maxLength": 32 },
+        "cobertura1": { "type": "string", "maxLength": 150 },
+        "data2": { "type": "string", "maxLength": 32 },
+        "cobertura2": { "type": "string", "maxLength": 150 },
+        "data3": { "type": "string", "maxLength": 32 },
+        "cobertura3": { "type": "string", "maxLength": 150 },
+        "informacao": { "type": "string", "maxLength": 500 },
+        "ativo": { "type": "boolean" },
+        "motivoInativacao": { "type": "string", "maxLength": 300 },
+        "inativadoEm": { "type": "string", "maxLength": 64 },
+        "dataImportacao": { "type": "string", "maxLength": 64 },
+        "criadoEm": { "type": "string", "maxLength": 64 },
+        "atualizadoEm": { "type": "string", "maxLength": 64 },
+        "notasAuditoria": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "sigla", "fazendaNome", "parcela", "areaHa", "ativo", "createdAt", "updatedAt"]
+    },
+    "PlasticultureActivity": {
+      "title": "PlasticultureActivity",
+      "description": "Operational field activity entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "farmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "farmCode": { "type": "string", "maxLength": 24 },
+        "farmName": { "type": "string", "maxLength": 120 },
+        "sector": { "type": "string", "maxLength": 120 },
+        "parcelId": { "type": "string", "maxLength": 128 },
+        "parcelCode": { "type": "string", "maxLength": 120 },
+        "executionDate": { "type": "string", "maxLength": 32 },
+        "activityType": { "type": "string", "maxLength": 120 },
+        "serviceDescription": { "type": "string", "maxLength": 500 },
+        "supervisor": { "type": "string", "maxLength": 120 },
+        "teamName": { "type": "string", "maxLength": 120 },
+        "peopleCount": { "type": "number" },
+        "hoursWorked": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pendente", "Em andamento", "Concluída"] },
+        "observations": { "type": "string", "maxLength": 500 },
+        "history": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "farmId", "executionDate", "activityType", "status", "history", "createdAt", "updatedAt"]
+    },
+    "ActivityTypeItem": {
+      "title": "ActivityTypeItem",
+      "description": "Catalog of field activity types.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "name", "active", "createdAt", "updatedAt"]
+    },
+    "PlasticulturePlanActivity": {
+      "title": "PlasticulturePlanActivity",
+      "description": "Scheduled plasticulture maintenance activity (Parreiral 2027 plan).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "farmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "farmCode": { "type": "string", "maxLength": 24 },
+        "farmName": { "type": "string", "maxLength": 120 },
+        "sector": { "type": "string", "maxLength": 120 },
+        "supervisor": { "type": "string", "maxLength": 120 },
+        "parcelId": { "type": "string", "maxLength": 128 },
+        "parcelCode": { "type": "string", "maxLength": 120 },
+        "variety": { "type": "string", "maxLength": 120 },
+        "areaHa": { "type": "number" },
+        "activityType": { "type": "string", "maxLength": 120 },
+        "customActivityDescription": { "type": "string", "maxLength": 300 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Programada", "Em andamento", "Finalizada"] },
+        "responsible": { "type": "string", "maxLength": 120 },
+        "observations": { "type": "string", "maxLength": 500 },
+        "spreadsheetOrigin": { "type": "object" },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "farmId", "parcelCode", "areaHa", "activityType", "status", "createdAt", "updatedAt"]
+    },
+    "PlasticultureCatalogItem": {
+      "title": "PlasticultureCatalogItem",
+      "description": "Catalog item linked to specific farms for plasticulture activities.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "category": { "type": "string", "enum": ["SUPERVISOR", "RESPONSAVEL", "SETOR", "PARCELA", "VARIEDADE", "ATIVIDADE"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "farmIds": { "type": "array" },
+        "active": { "type": "boolean" },
+        "sectorName": { "type": "string", "maxLength": 120 },
+        "varietyName": { "type": "string", "maxLength": 120 },
+        "supervisorName": { "type": "string", "maxLength": 120 },
+        "areaHa": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "isSystemDefault": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "category", "name", "farmIds", "active", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable operational audit trail entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "authorizedEmails": { "type": "array" },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userRole": { "type": "string", "enum": ["Administrador", "Gestor", "Operador"] },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "ownerUid", "authorizedUids", "authorizedEmails", "action", "category", "details", "timestamp", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Administrator registry keyed by Firebase Auth UID."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ManagedUser" },
+      "description": "Managed user profiles with personalized multi-farm scope and granular permissions."
+    },
+    "/accessLinks/{inviteId}": {
+      "schema": { "$ref": "#/entities/AccessLink" },
+      "description": "Passwordless QR Code and URL invites synchronized for cloud access."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSetting" },
+      "description": "Workspace configuration documents (e.g., global reference rate)."
+    },
+    "/farms/{farmId}": {
+      "schema": { "$ref": "#/entities/Farm" },
+      "description": "El Ciruelo farms."
+    },
+    "/sectors/{sectorId}": {
+      "schema": { "$ref": "#/entities/Sector" },
+      "description": "Sectors linked to farms."
+    },
+    "/parcels/{parcelId}": {
+      "schema": { "$ref": "#/entities/Parcel" },
+      "description": "Parcels linked to farms and sectors."
+    },
+    "/plastics/{plasticId}": {
+      "schema": { "$ref": "#/entities/PlasticMaterial" },
+      "description": "Catalog of agricultural plastic films."
+    },
+    "/stock/{stockId}": {
+      "schema": { "$ref": "#/entities/StockItem" },
+      "description": "Warehouse plastic balances per farm."
+    },
+    "/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Stock movement history."
+    },
+    "/installations/{installationId}": {
+      "schema": { "$ref": "#/entities/PlasticInstallation" },
+      "description": "Field plastic installations."
+    },
+    "/removals/{removalId}": {
+      "schema": { "$ref": "#/entities/PlasticRemoval" },
+      "description": "Field plastic removals and reuse tracking."
+    },
+    "/serroplastRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/SerroplastRecord" },
+      "description": "Official Serroplast area history records."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/PlasticultureActivity" },
+      "description": "Operational field activity logs."
+    },
+    "/activityTypes/{typeId}": {
+      "schema": { "$ref": "#/entities/ActivityTypeItem" },
+      "description": "Activity type definitions."
+    },
+    "/planActivities/{planActivityId}": {
+      "schema": { "$ref": "#/entities/PlasticulturePlanActivity" },
+      "description": "Parreiral 2027 plasticulture plan activities."
+    },
+    "/catalogItems/{catalogId}": {
+      "schema": { "$ref": "#/entities/PlasticultureCatalogItem" },
+      "description": "Farm-scoped auxiliary catalog items."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Operational audit logs."
+    }
+  }
+}

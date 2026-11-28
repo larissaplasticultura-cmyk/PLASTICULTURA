@@ -11,7 +11,7 @@ import type {
   UserRole,
   UserStatus,
 } from './src/types/index.ts';
-import { normalizePermissions } from './src/utils/permissions.ts';
+import { ALL_PERMISSION_KEYS, normalizePermissions } from './src/utils/permissions.ts';
 
 interface StoredUser {
   id: string;
@@ -21,7 +21,9 @@ interface StoredUser {
   role: UserRole;
   jobTitle: string;
   farmScope: string;
+  allowedFarmIds?: string[];
   farmAssigned?: string;
+  authorizationNotes?: string;
   status: UserStatus;
   permissions: UserPermissions;
   passwordHash?: string;
@@ -82,17 +84,7 @@ const FARM_NAMES: Record<string, string> = {
 
 const VALID_ROLES: UserRole[] = ['Administrador', 'Gestor', 'Operador'];
 const VALID_STATUSES: UserStatus[] = ['Ativo', 'Inativo'];
-const VALID_PERMISSION_KEYS: UserPermissionKey[] = [
-  'view_info',
-  'create_records',
-  'edit_records',
-  'delete_records',
-  'access_reports',
-  'access_plasticulture_activities',
-  'access_covered_areas',
-  'access_catalogs',
-  'access_user_management',
-];
+const VALID_PERMISSION_KEYS: UserPermissionKey[] = ALL_PERMISSION_KEYS;
 
 function createDefaultStore(): AccessControlStore {
   const now = new Date().toISOString();
@@ -172,15 +164,25 @@ function readStore(): AccessControlStore {
     const store: AccessControlStore = {
       sessionSecret,
       adminBootstrapped: Boolean(parsed.adminBootstrapped),
-      users: parsed.users.map((u) => ({
-        ...u,
-        email: u.email || '',
-        login: u.login || (u.email ? u.email.split('@')[0] : '') || u.id,
-        farmScope: u.farmScope || 'ALL',
-        status: VALID_STATUSES.includes(u.status) ? u.status : 'Ativo',
-        permissions: normalizePermissions(u.role, u.permissions),
-        tokenVersion: typeof u.tokenVersion === 'number' ? u.tokenVersion : 1,
-      })),
+      users: parsed.users.map((u) => {
+        const scope = u.farmScope || 'ALL';
+        const allowedFarmIds = Array.isArray(u.allowedFarmIds)
+          ? u.allowedFarmIds.filter((fid) => Object.prototype.hasOwnProperty.call(FARM_NAMES, fid))
+          : scope !== 'ALL' && scope !== 'CUSTOM' && Object.prototype.hasOwnProperty.call(FARM_NAMES, scope)
+            ? [scope]
+            : [];
+        return {
+          ...u,
+          email: u.email || '',
+          login: u.login || (u.email ? u.email.split('@')[0] : '') || u.id,
+          farmScope: scope,
+          allowedFarmIds,
+          authorizationNotes: u.authorizationNotes || '',
+          status: VALID_STATUSES.includes(u.status) ? u.status : 'Ativo',
+          permissions: normalizePermissions(u.role, u.permissions),
+          tokenVersion: typeof u.tokenVersion === 'number' ? u.tokenVersion : 1,
+        };
+      }),
       invites: Array.isArray(parsed.invites) ? parsed.invites : [],
     };
     if (needsSave) {
@@ -267,7 +269,26 @@ function verifySessionToken(token: string, store: AccessControlStore): TokenPayl
   }
 }
 
+function formatFarmAssignedLabel(farmScope: string, allowedFarmIds?: string[], fallback?: string): string {
+  const ids = Array.isArray(allowedFarmIds) && allowedFarmIds.length > 0
+    ? allowedFarmIds
+    : farmScope !== 'ALL' && farmScope !== 'CUSTOM' && FARM_NAMES[farmScope]
+      ? [farmScope]
+      : [];
+  if (farmScope === 'ALL' || ids.length === 0 || ids.length >= Object.keys(FARM_NAMES).length) {
+    return 'Todas as Fazendas';
+  }
+  const names = ids.map((id) => FARM_NAMES[id] || id);
+  return names.join(', ') || fallback || 'Fazenda vinculada';
+}
+
 function sanitizeUser(user: StoredUser): UserProfile {
+  const allowedFarmIds = Array.isArray(user.allowedFarmIds)
+    ? user.allowedFarmIds
+    : user.farmScope !== 'ALL' && user.farmScope !== 'CUSTOM' && FARM_NAMES[user.farmScope]
+      ? [user.farmScope]
+      : [];
+
   return {
     id: user.id,
     name: user.name,
@@ -276,7 +297,9 @@ function sanitizeUser(user: StoredUser): UserProfile {
     role: user.role,
     jobTitle: user.jobTitle,
     farmScope: user.farmScope,
-    farmAssigned: user.farmScope === 'ALL' ? 'Todas as Fazendas' : FARM_NAMES[user.farmScope] || user.farmAssigned,
+    allowedFarmIds,
+    farmAssigned: formatFarmAssignedLabel(user.farmScope, allowedFarmIds, user.farmAssigned),
+    authorizationNotes: user.authorizationNotes || '',
     status: user.status,
     permissions: normalizePermissions(user.role, user.permissions),
     hasPasswordSet: Boolean(user.passwordHash),
@@ -320,6 +343,7 @@ function sanitizeInvite(invite: StoredInvite, baseUrl: string, users: StoredUser
     userEmail: owner?.email || '',
     userRole: owner?.role || 'Operador',
     farmScope: owner?.farmScope || 'ALL',
+    allowedFarmIds: owner?.allowedFarmIds || [],
     token: invite.token,
     url: `${baseUrl}/?invite=${encodeURIComponent(invite.token)}`,
     expiresAt: invite.expiresAt,
@@ -413,11 +437,39 @@ function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFuncti
   next();
 }
 
-function validateFarmScope(farmScope: unknown): string | null {
-  if (typeof farmScope !== 'string') return null;
-  const trimmed = farmScope.trim();
-  if (trimmed === 'ALL' || Object.prototype.hasOwnProperty.call(FARM_NAMES, trimmed)) {
-    return trimmed;
+function resolveFarmAuthorization(
+  farmScopeInput: unknown,
+  allowedFarmIdsInput: unknown
+): { farmScope: string; allowedFarmIds: string[] } | null {
+  const allFarmIds = Object.keys(FARM_NAMES);
+  if (Array.isArray(allowedFarmIdsInput)) {
+    const validIds = Array.from(
+      new Set(
+        allowedFarmIdsInput
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter((id) => Object.prototype.hasOwnProperty.call(FARM_NAMES, id))
+      )
+    );
+    if (farmScopeInput === 'ALL' || validIds.length >= allFarmIds.length) {
+      return { farmScope: 'ALL', allowedFarmIds: [] };
+    }
+    if (validIds.length === 1) {
+      return { farmScope: validIds[0], allowedFarmIds: validIds };
+    }
+    if (validIds.length > 1) {
+      return { farmScope: 'CUSTOM', allowedFarmIds: validIds };
+    }
+    return null;
+  }
+
+  if (typeof farmScopeInput !== 'string') return null;
+  const trimmed = farmScopeInput.trim();
+  if (trimmed === 'ALL') {
+    return { farmScope: 'ALL', allowedFarmIds: [] };
+  }
+  if (Object.prototype.hasOwnProperty.call(FARM_NAMES, trimmed)) {
+    return { farmScope: trimmed, allowedFarmIds: [trimmed] };
   }
   return null;
 }
@@ -606,7 +658,8 @@ async function startServer() {
         role: user.role,
         jobTitle: user.jobTitle,
         farmScope: user.farmScope,
-        farmAssigned: user.farmScope === 'ALL' ? 'Todas as Fazendas' : FARM_NAMES[user.farmScope] || 'Fazenda vinculada',
+        allowedFarmIds: user.allowedFarmIds || [],
+        farmAssigned: formatFarmAssignedLabel(user.farmScope, user.allowedFarmIds, user.farmAssigned),
       },
     });
   });
@@ -725,8 +778,10 @@ async function startServer() {
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const role = VALID_ROLES.includes(body.role as UserRole) ? (body.role as UserRole) : null;
     const status = VALID_STATUSES.includes(body.status as UserStatus) ? (body.status as UserStatus) : 'Ativo';
-    const farmScope = validateFarmScope(body.farmScope || 'ALL');
+    const farmAuth = resolveFarmAuthorization(body.farmScope ?? 'ALL', body.allowedFarmIds);
     const jobTitle = typeof body.jobTitle === 'string' ? body.jobTitle.trim() : '';
+    const authorizationNotes =
+      typeof body.authorizationNotes === 'string' ? body.authorizationNotes.trim().slice(0, 500) : '';
     const expiresInHours = body.expiresInHours !== undefined ? Number(body.expiresInHours) : 0;
 
     if (name.length < 2 || name.length > 120) {
@@ -737,8 +792,8 @@ async function startServer() {
       res.status(400).json({ error: 'Cargo/perfil inválido.' });
       return;
     }
-    if (!farmScope) {
-      res.status(400).json({ error: 'Fazenda vinculada inválida.' });
+    if (!farmAuth) {
+      res.status(400).json({ error: 'Selecione pelo menos uma fazenda válida ou Todas as Fazendas.' });
       return;
     }
 
@@ -759,8 +814,10 @@ async function startServer() {
       login,
       role,
       jobTitle: jobTitle || role,
-      farmScope,
-      farmAssigned: farmScope === 'ALL' ? 'Todas as Fazendas' : FARM_NAMES[farmScope],
+      farmScope: farmAuth.farmScope,
+      allowedFarmIds: farmAuth.allowedFarmIds,
+      farmAssigned: formatFarmAssignedLabel(farmAuth.farmScope, farmAuth.allowedFarmIds),
+      authorizationNotes,
       status,
       permissions,
       tokenVersion: 1,
@@ -807,15 +864,22 @@ async function startServer() {
       : user.login || slugifyLogin(name, store.users, user.id);
     const role = VALID_ROLES.includes(body.role as UserRole) ? (body.role as UserRole) : user.role;
     const status = VALID_STATUSES.includes(body.status as UserStatus) ? (body.status as UserStatus) : user.status;
-    const farmScope = body.farmScope !== undefined ? validateFarmScope(body.farmScope) : user.farmScope;
+    const farmAuth =
+      body.farmScope !== undefined || body.allowedFarmIds !== undefined
+        ? resolveFarmAuthorization(body.farmScope ?? user.farmScope, body.allowedFarmIds)
+        : { farmScope: user.farmScope, allowedFarmIds: user.allowedFarmIds || [] };
     const jobTitle = typeof body.jobTitle === 'string' ? body.jobTitle.trim() : user.jobTitle;
+    const authorizationNotes =
+      typeof body.authorizationNotes === 'string'
+        ? body.authorizationNotes.trim().slice(0, 500)
+        : user.authorizationNotes || '';
 
     if (name.length < 2 || name.length > 120) {
       res.status(400).json({ error: 'Nome completo inválido.' });
       return;
     }
-    if (!farmScope) {
-      res.status(400).json({ error: 'Fazenda vinculada inválida.' });
+    if (!farmAuth) {
+      res.status(400).json({ error: 'Selecione pelo menos uma fazenda válida ou Todas as Fazendas.' });
       return;
     }
 
@@ -835,8 +899,10 @@ async function startServer() {
     user.login = login;
     user.role = role;
     user.jobTitle = jobTitle || role;
-    user.farmScope = farmScope;
-    user.farmAssigned = farmScope === 'ALL' ? 'Todas as Fazendas' : FARM_NAMES[farmScope];
+    user.farmScope = farmAuth.farmScope;
+    user.allowedFarmIds = farmAuth.allowedFarmIds;
+    user.farmAssigned = formatFarmAssignedLabel(farmAuth.farmScope, farmAuth.allowedFarmIds);
+    user.authorizationNotes = authorizationNotes;
     user.status = status;
     user.permissions = body.permissions !== undefined
       ? parsePermissionsInput(role, body.permissions)

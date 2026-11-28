@@ -1,14 +1,22 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
-import { 
-  Farm, 
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+} from 'react';
+import {
+  Farm,
   Sector,
   Parcel,
-  PlasticMaterial, 
-  StockItem, 
-  StockMovement, 
-  PlasticInstallation, 
-  PlasticRemoval, 
-  UserProfile, 
+  PlasticMaterial,
+  StockItem,
+  StockMovement,
+  PlasticInstallation,
+  PlasticRemoval,
+  UserProfile,
   AuditLog,
   DashboardFilters,
   UserRole,
@@ -24,11 +32,32 @@ import {
   UserPermissionKey,
   UserPermissions,
   UserStatus,
-  UserInviteLink
+  UserInviteLink,
 } from '../types';
 import { AppStorageService } from '../services/storage';
 import { computeFarmAreaSummary, FarmAreaSummaryReport } from '../utils/farmAreaSummary';
-import { userHasPermission } from '../utils/permissions';
+import { resolveAllowedFarmIds, userHasPermission } from '../utils/permissions';
+import {
+  auth,
+  onAuthStateChanged,
+  signInWithGoogleCloud,
+  signOutGoogleCloud,
+  type FirebaseUser,
+} from '../firebase';
+import {
+  checkIsFirebaseAdmin,
+  CloudSerializers,
+  deleteUserFromCloud,
+  ensureAdminMarker,
+  pushFullSnapshotToCloud,
+  saveInviteToCloud,
+  saveSettingToCloud,
+  saveUserToCloud,
+  seedCloudIfEmpty,
+  subscribeToCloudWorkspace,
+  syncDiffToCloud,
+  type WorkspaceSnapshotData,
+} from '../services/firestoreSync';
 
 interface ToastNotification {
   id: string;
@@ -45,10 +74,14 @@ export interface SaveManagedUserInput {
   role: UserRole;
   jobTitle?: string;
   farmScope: string;
+  allowedFarmIds?: string[];
+  authorizationNotes?: string;
   status: UserStatus;
   permissions: UserPermissions;
   expiresInHours?: number;
 }
+
+export type FirebaseSyncStatus = 'disconnected' | 'syncing' | 'synced' | 'error';
 
 const AUTH_TOKEN_STORAGE_KEY = 'plasticultura_auth_token_v1';
 
@@ -57,7 +90,9 @@ export function extractAccessToken(input: string): string {
   if (!trimmed) return '';
   try {
     if (/^https?:\/\//i.test(trimmed) || trimmed.includes('?')) {
-      const url = new URL(trimmed.startsWith('http') ? trimmed : `https://local.app/${trimmed.replace(/^\/+/, '')}`);
+      const url = new URL(
+        trimmed.startsWith('http') ? trimmed : `https://local.app/${trimmed.replace(/^\/+/, '')}`
+      );
       const param = url.searchParams.get('invite') || url.searchParams.get('acesso');
       if (param) return param.trim();
     }
@@ -75,8 +110,45 @@ export function extractAccessToken(input: string): string {
   return trimmed;
 }
 
+type SyncCollectionKey =
+  | 'farms'
+  | 'sectors'
+  | 'parcels'
+  | 'plastics'
+  | 'stock'
+  | 'movements'
+  | 'installations'
+  | 'removals'
+  | 'serroplastRecords'
+  | 'activities'
+  | 'activityTypes'
+  | 'plasticulturePlanActivities'
+  | 'plasticultureCatalogItems'
+  | 'auditLogs'
+  | 'coveredHectareValue';
+
+function captureLocalSnapshot(): WorkspaceSnapshotData {
+  return {
+    farms: AppStorageService.getFarms(),
+    sectors: AppStorageService.getSectors(),
+    parcels: AppStorageService.getParcels(),
+    plastics: AppStorageService.getPlastics(),
+    stock: AppStorageService.getStock(),
+    movements: AppStorageService.getMovements(),
+    installations: AppStorageService.getInstallations(),
+    removals: AppStorageService.getRemovals(),
+    serroplastRecords: AppStorageService.getSerroplastRecords(),
+    activities: AppStorageService.getActivities(),
+    activityTypes: AppStorageService.getActivityTypes(),
+    plasticulturePlanActivities: AppStorageService.getPlasticulturePlanActivities(),
+    plasticultureCatalogItems: AppStorageService.getPlasticultureCatalogItems(),
+    auditLogs: AppStorageService.getAuditLogs(),
+    coveredHectareValue: AppStorageService.getCoveredHectareValue(),
+  };
+}
+
 interface AppContextType {
-  // Entidades (escopo aplicado conforme fazenda vinculada do usuário)
+  // Entidades (escopo aplicado conforme fazendas vinculadas do usuário)
   farms: Farm[];
   allFarms: Farm[];
   sectors: Sector[];
@@ -92,7 +164,16 @@ interface AppContextType {
   activityTypes: ActivityTypeItem[];
   plasticulturePlanActivities: PlasticulturePlanActivity[];
   plasticultureCatalogItems: PlasticultureCatalogItem[];
-  
+
+  // Firebase Cloud Sync
+  firebaseUser: FirebaseUser | null;
+  isFirebaseAdmin: boolean;
+  firebaseSyncStatus: FirebaseSyncStatus;
+  firebaseSyncError: string | null;
+  connectFirebaseCloud: () => Promise<{ success: boolean; message: string }>;
+  disconnectFirebaseCloud: () => Promise<void>;
+  syncNowToFirebase: () => Promise<{ success: boolean; message: string }>;
+
   // Auth & Controle de Acesso (exclusivo por QR Code ou Link)
   isAuthenticated: boolean;
   isAuthLoading: boolean;
@@ -106,10 +187,21 @@ interface AppContextType {
   isAdmin: boolean;
   isFarmRestricted: boolean;
   restrictedFarmId: string | null;
+  allowedFarmIds: string[] | null;
   hasPermission: (key: UserPermissionKey) => boolean;
-  canPerform: (action: 'CREATE_MASTER' | 'EDIT_MASTER' | 'STOCK_OPERATION' | 'INSTALLATION' | 'REMOVAL' | 'SYSTEM_CONFIG') => boolean;
+  canPerform: (
+    action:
+      | 'CREATE_MASTER'
+      | 'EDIT_MASTER'
+      | 'STOCK_OPERATION'
+      | 'INSTALLATION'
+      | 'REMOVAL'
+      | 'SYSTEM_CONFIG'
+  ) => boolean;
   loginWithAccessLink: (tokenOrUrl: string) => Promise<{ success: boolean; message?: string }>;
-  bootstrapAdminAccount: (name?: string) => Promise<{ success: boolean; message?: string; accessLink?: UserInviteLink }>;
+  bootstrapAdminAccount: (
+    name?: string
+  ) => Promise<{ success: boolean; message?: string; accessLink?: UserInviteLink }>;
   logout: () => Promise<void>;
 
   // Gestão de Usuários e Links de Acesso (exclusivo Administrador)
@@ -117,10 +209,19 @@ interface AppContextType {
   userInvites: UserInviteLink[];
   isLoadingUsers: boolean;
   loadUsersAndInvites: () => Promise<void>;
-  saveManagedUser: (input: SaveManagedUserInput) => Promise<{ success: boolean; message: string; user?: UserProfile; invite?: UserInviteLink }>;
-  toggleManagedUserStatus: (userId: string, status: UserStatus) => Promise<{ success: boolean; message: string }>;
+  saveManagedUser: (
+    input: SaveManagedUserInput
+  ) => Promise<{ success: boolean; message: string; user?: UserProfile; invite?: UserInviteLink }>;
+  toggleManagedUserStatus: (
+    userId: string,
+    status: UserStatus
+  ) => Promise<{ success: boolean; message: string }>;
   deleteManagedUser: (userId: string) => Promise<{ success: boolean; message: string }>;
-  createUserInvite: (userId: string, expiresInHours: number, revokePrevious?: boolean) => Promise<{ success: boolean; message: string; invite?: UserInviteLink }>;
+  createUserInvite: (
+    userId: string,
+    expiresInHours: number,
+    revokePrevious?: boolean
+  ) => Promise<{ success: boolean; message: string; invite?: UserInviteLink }>;
   revokeUserInvite: (inviteId: string) => Promise<{ success: boolean; message: string }>;
 
   // Filtros Globais
@@ -151,9 +252,13 @@ interface AppContextType {
     responsible: string;
     notes?: string;
   }) => { success: boolean; message: string };
-  importOfficialParcels: (parcels: Parcel[]) => { success: boolean; message: string; count: number };
+  importOfficialParcels: (parcels: Parcel[]) => {
+    success: boolean;
+    message: string;
+    count: number;
+  };
   savePlastic: (plastic: PlasticMaterial) => void;
-  
+
   // Operações de Estoque
   addStockEntry: (params: {
     farmId: string;
@@ -210,34 +315,72 @@ interface AppContextType {
 
   // Serroplast Oficial
   saveSerroplastRecord: (record: SerroplastRecord) => void;
-  toggleSerroplastStatus: (id: string, ativo: boolean, motivo?: string) => { success: boolean; message: string };
-  importSerroplastBatch: (records: SerroplastRecord[]) => { success: boolean; addedCount: number; updatedCount: number; total: number; message: string };
+  toggleSerroplastStatus: (
+    id: string,
+    ativo: boolean,
+    motivo?: string
+  ) => { success: boolean; message: string };
+  importSerroplastBatch: (records: SerroplastRecord[]) => {
+    success: boolean;
+    addedCount: number;
+    updatedCount: number;
+    total: number;
+    message: string;
+  };
 
   // Atividades de Plasticultura
   saveActivity: (activity: PlasticultureActivity) => { success: boolean; message: string };
-  updateActivityStatus: (activityId: string, status: ActivityStatus, notes?: string) => { success: boolean; message: string };
+  updateActivityStatus: (
+    activityId: string,
+    status: ActivityStatus,
+    notes?: string
+  ) => { success: boolean; message: string };
   deleteActivity: (activityId: string) => { success: boolean; message: string };
-  saveActivityType: (params: { id?: string; name: string; active?: boolean }) => { success: boolean; message: string; item?: ActivityTypeItem };
+  saveActivityType: (params: {
+    id?: string;
+    name: string;
+    active?: boolean;
+  }) => { success: boolean; message: string; item?: ActivityTypeItem };
   deleteActivityType: (id: string) => { success: boolean; message: string };
 
   // Atividades de Plasticultura (Plano de Parreiral 2027)
-  savePlasticulturePlanActivity: (activity: PlasticulturePlanActivity) => { success: boolean; message: string };
-  updatePlasticulturePlanActivityStatus: (activityId: string, status: PlasticulturePlanActivityStatus) => { success: boolean; message: string };
-  deletePlasticulturePlanActivity: (activityId: string) => { success: boolean; message: string };
+  savePlasticulturePlanActivity: (activity: PlasticulturePlanActivity) => {
+    success: boolean;
+    message: string;
+  };
+  updatePlasticulturePlanActivityStatus: (
+    activityId: string,
+    status: PlasticulturePlanActivityStatus
+  ) => { success: boolean; message: string };
+  deletePlasticulturePlanActivity: (activityId: string) => {
+    success: boolean;
+    message: string;
+  };
 
   // Cadastro de Itens para Atividades de Plasticultura (Vínculo por Fazenda)
-  savePlasticultureCatalogItem: (item: PlasticultureCatalogItem) => { success: boolean; message: string; item?: PlasticultureCatalogItem };
-  deletePlasticultureCatalogItem: (itemId: string) => { success: boolean; message: string };
+  savePlasticultureCatalogItem: (item: PlasticultureCatalogItem) => {
+    success: boolean;
+    message: string;
+    item?: PlasticultureCatalogItem;
+  };
+  deletePlasticultureCatalogItem: (itemId: string) => {
+    success: boolean;
+    message: string;
+  };
 
   // Sistema
   resetToDefaults: () => void;
   exportBackupJson: () => void;
   importBackupJson: (fileContent: string) => { success: boolean; message: string };
-  
+
   // Notificações
   toasts: ToastNotification[];
   removeToast: (id: string) => void;
-  showToast: (type: 'success' | 'error' | 'info' | 'warning', title: string, message?: string) => void;
+  showToast: (
+    type: 'success' | 'error' | 'info' | 'warning',
+    title: string,
+    message?: string
+  ) => void;
 
   // KPIs & Análises Consolidadas
   kpis: {
@@ -283,7 +426,7 @@ const DEFAULT_FILTERS: DashboardFilters = {
   variety: 'all',
   situation: 'ALL',
   condition: 'ALL',
-  hasDuplicatesOnly: false
+  hasDuplicatesOnly: false,
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -297,19 +440,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [plastics, setPlastics] = useState<PlasticMaterial[]>(() => AppStorageService.getPlastics());
   const [stock, setStock] = useState<StockItem[]>(() => AppStorageService.getStock());
   const [movements, setMovements] = useState<StockMovement[]>(() => AppStorageService.getMovements());
-  const [installations, setInstallations] = useState<PlasticInstallation[]>(() => AppStorageService.getInstallations());
+  const [installations, setInstallations] = useState<PlasticInstallation[]>(() =>
+    AppStorageService.getInstallations()
+  );
   const [removals, setRemovals] = useState<PlasticRemoval[]>(() => AppStorageService.getRemovals());
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => AppStorageService.getAuditLogs());
-  const [serroplastRecords, setSerroplastRecords] = useState<SerroplastRecord[]>(() => AppStorageService.getSerroplastRecords());
-  const [activities, setActivities] = useState<PlasticultureActivity[]>(() => AppStorageService.getActivities());
-  const [activityTypes, setActivityTypes] = useState<ActivityTypeItem[]>(() => AppStorageService.getActivityTypes());
-  const [plasticulturePlanActivities, setPlasticulturePlanActivities] = useState<PlasticulturePlanActivity[]>(
-    () => AppStorageService.getPlasticulturePlanActivities()
+  const [serroplastRecords, setSerroplastRecords] = useState<SerroplastRecord[]>(() =>
+    AppStorageService.getSerroplastRecords()
   );
-  const [plasticultureCatalogItems, setPlasticultureCatalogItems] = useState<PlasticultureCatalogItem[]>(
-    () => AppStorageService.getPlasticultureCatalogItems()
+  const [activities, setActivities] = useState<PlasticultureActivity[]>(() =>
+    AppStorageService.getActivities()
   );
-  const [coveredHectareValue, setCoveredHectareValue] = useState<number>(() => AppStorageService.getCoveredHectareValue());
+  const [activityTypes, setActivityTypes] = useState<ActivityTypeItem[]>(() =>
+    AppStorageService.getActivityTypes()
+  );
+  const [plasticulturePlanActivities, setPlasticulturePlanActivities] = useState<
+    PlasticulturePlanActivity[]
+  >(() => AppStorageService.getPlasticulturePlanActivities());
+  const [plasticultureCatalogItems, setPlasticultureCatalogItems] = useState<
+    PlasticultureCatalogItem[]
+  >(() => AppStorageService.getPlasticultureCatalogItems());
+  const [coveredHectareValue, setCoveredHectareValue] = useState<number>(() =>
+    AppStorageService.getCoveredHectareValue()
+  );
+
+  // Estado Firebase Cloud Sync
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [isFirebaseAdmin, setIsFirebaseAdmin] = useState<boolean>(false);
+  const [firebaseSyncStatus, setFirebaseSyncStatus] = useState<FirebaseSyncStatus>('disconnected');
+  const [firebaseSyncError, setFirebaseSyncError] = useState<string | null>(null);
+
+  const firebaseUserRef = useRef<FirebaseUser | null>(null);
+  const isFirebaseAdminRef = useRef<boolean>(false);
+  useEffect(() => {
+    firebaseUserRef.current = firebaseUser;
+    isFirebaseAdminRef.current = isFirebaseAdmin;
+  }, [firebaseUser, isFirebaseAdmin]);
 
   // Estado de Autenticação com persistência de sessão para PWA / atualização de página
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -330,23 +496,212 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [filters, setFiltersState] = useState<DashboardFilters>(DEFAULT_FILTERS);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
 
-  const showToast = useCallback((type: 'success' | 'error' | 'info' | 'warning', title: string, message?: string) => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`;
-    setToasts(prev => [...prev, { id, type, title, message }]);
-    setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== id));
-    }, 4500);
-  }, []);
+  const showToast = useCallback(
+    (type: 'success' | 'error' | 'info' | 'warning', title: string, message?: string) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`;
+      setToasts((prev) => [...prev, { id, type, title, message }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    []
+  );
 
   const removeToast = useCallback((id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const clearBootstrapAccessLink = useCallback(() => {
     setBootstrapAccessLink(null);
   }, []);
 
-  // Verifica status inicial de autenticação e restaura sessão salva (quando não há novo link na URL)
+  // Escuta sessão do Firebase Auth e ativa listeners em tempo real no Firestore
+  useEffect(() => {
+    let unsubWorkspace: (() => void) | null = null;
+    let active = true;
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      if (unsubWorkspace) {
+        unsubWorkspace();
+        unsubWorkspace = null;
+      }
+
+      if (!active) return;
+
+      if (!user) {
+        setFirebaseUser(null);
+        setIsFirebaseAdmin(false);
+        setFirebaseSyncStatus('disconnected');
+        setFirebaseSyncError(null);
+        return;
+      }
+
+      if (!user.emailVerified) {
+        setFirebaseUser(user);
+        setIsFirebaseAdmin(false);
+        setFirebaseSyncStatus('error');
+        setFirebaseSyncError('Conta Google sem e-mail verificado.');
+        return;
+      }
+
+      setFirebaseUser(user);
+      setFirebaseSyncStatus('syncing');
+      setFirebaseSyncError(null);
+
+      try {
+        await ensureAdminMarker(user);
+        const adminFlag = await checkIsFirebaseAdmin(user);
+        if (!active) return;
+        setIsFirebaseAdmin(adminFlag);
+
+        const initialLocal = captureLocalSnapshot();
+        await seedCloudIfEmpty(user, adminFlag, initialLocal);
+        if (!active) return;
+
+        unsubWorkspace = subscribeToCloudWorkspace(user, adminFlag, {
+          onFarms: (list) => {
+            AppStorageService.setFarmsFromCloud(list);
+            setFarms(list);
+          },
+          onSectors: (list) => {
+            AppStorageService.setSectorsFromCloud(list);
+            setSectors(list);
+          },
+          onParcels: (list) => {
+            AppStorageService.setParcelsFromCloud(list);
+            setParcels(list);
+          },
+          onPlastics: (list) => {
+            AppStorageService.setPlasticsFromCloud(list);
+            setPlastics(list);
+          },
+          onStock: (list) => {
+            AppStorageService.setStockFromCloud(list);
+            setStock(list);
+          },
+          onMovements: (list) => {
+            AppStorageService.setMovementsFromCloud(list);
+            setMovements(list);
+          },
+          onInstallations: (list) => {
+            AppStorageService.setInstallationsFromCloud(list);
+            setInstallations(list);
+          },
+          onRemovals: (list) => {
+            AppStorageService.setRemovalsFromCloud(list);
+            setRemovals(list);
+          },
+          onSerroplast: (list) => {
+            AppStorageService.setSerroplastFromCloud(list);
+            setSerroplastRecords(list);
+          },
+          onActivities: (list) => {
+            AppStorageService.setActivitiesFromCloud(list);
+            setActivities(list);
+          },
+          onActivityTypes: (list) => {
+            AppStorageService.setActivityTypesFromCloud(list);
+            setActivityTypes(list);
+          },
+          onPlanActivities: (list) => {
+            AppStorageService.setPlanActivitiesFromCloud(list);
+            setPlasticulturePlanActivities(list);
+          },
+          onCatalogItems: (list) => {
+            AppStorageService.setCatalogItemsFromCloud(list);
+            setPlasticultureCatalogItems(list);
+          },
+          onAuditLogs: (list) => {
+            AppStorageService.setAuditLogsFromCloud(list);
+            setAuditLogs(list);
+          },
+          onCoveredHectareValue: (val) => {
+            AppStorageService.setCoveredHectareValueFromCloud(val);
+            setCoveredHectareValue(val);
+          },
+          onUsers: (list) => {
+            AppStorageService.setUsersFromCloud(list);
+          },
+        });
+
+        setFirebaseSyncStatus('synced');
+      } catch (err) {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : 'Erro ao conectar ao Firebase Firestore.';
+        setFirebaseSyncStatus('error');
+        setFirebaseSyncError(msg);
+      }
+    });
+
+    return () => {
+      active = false;
+      if (unsubWorkspace) unsubWorkspace();
+      unsubscribeAuth();
+    };
+  }, []);
+
+  const connectFirebaseCloud = useCallback(async () => {
+    try {
+      setFirebaseSyncStatus('syncing');
+      setFirebaseSyncError(null);
+      const user = await signInWithGoogleCloud();
+      showToast(
+        'success',
+        'Nuvem Firebase Conectada',
+        `Sincronizando com ${user.email || 'sua conta Google'}.`
+      );
+      return { success: true, message: 'Firebase conectado com sucesso.' };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível concluir o login Google.';
+      setFirebaseSyncStatus('error');
+      setFirebaseSyncError(msg);
+      showToast('error', 'Falha na conexão Firebase', msg);
+      return { success: false, message: msg };
+    }
+  }, [showToast]);
+
+  const disconnectFirebaseCloud = useCallback(async () => {
+    try {
+      await signOutGoogleCloud();
+      setFirebaseSyncStatus('disconnected');
+      setFirebaseSyncError(null);
+      showToast('info', 'Nuvem Firebase Desconectada', 'Operando em modo local.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao desconectar do Firebase.';
+      showToast('error', 'Erro', msg);
+    }
+  }, [showToast]);
+
+  const syncNowToFirebase = useCallback(async () => {
+    const user = firebaseUserRef.current;
+    if (!user || !user.emailVerified) {
+      return {
+        success: false,
+        message: 'Conecte sua conta Google primeiro para sincronizar na nuvem.',
+      };
+    }
+    try {
+      setFirebaseSyncStatus('syncing');
+      setFirebaseSyncError(null);
+      const snapshot = captureLocalSnapshot();
+      if (isFirebaseAdminRef.current) {
+        snapshot.users = managedUsers;
+        snapshot.invites = userInvites;
+      }
+      await pushFullSnapshotToCloud(user, isFirebaseAdminRef.current, snapshot);
+      setFirebaseSyncStatus('synced');
+      showToast('success', 'Nuvem Sincronizada', 'Todos os registros locais foram salvos no Firebase.');
+      return { success: true, message: 'Sincronização concluída.' };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao enviar dados para o Firebase.';
+      setFirebaseSyncStatus('error');
+      setFirebaseSyncError(msg);
+      showToast('error', 'Erro na sincronização', msg);
+      return { success: false, message: msg };
+    }
+  }, [managedUsers, userInvites, showToast]);
+
+  // Verifica status inicial de autenticação e restaura sessão salva
   useEffect(() => {
     let active = true;
     const initAuth = async () => {
@@ -359,7 +714,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (data.appPublicUrl) setAppPublicUrl(data.appPublicUrl);
         }
 
-        const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const params =
+          typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
         const urlToken = params?.get('invite')?.trim() || params?.get('acesso')?.trim() || '';
 
         if (!urlToken && typeof window !== 'undefined') {
@@ -398,37 +754,65 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const isAuthenticated = Boolean(authToken && authenticatedUser);
-  const isAdmin = isAuthenticated && currentUser.role === 'Administrador' && currentUser.status === 'Ativo';
-  const restrictedFarmId =
-    isAuthenticated && currentUser.farmScope && currentUser.farmScope !== 'ALL'
-      ? currentUser.farmScope
-      : null;
-  const isFarmRestricted = Boolean(restrictedFarmId);
+  const isAdmin =
+    isAuthenticated && currentUser.role === 'Administrador' && currentUser.status === 'Ativo';
 
-  // Força o filtro de fazenda quando o usuário estiver restrito a uma fazenda específica
+  const allowedFarmIds = useMemo(
+    () => (isAuthenticated ? resolveAllowedFarmIds(currentUser, farms) : null),
+    [isAuthenticated, currentUser, farms]
+  );
+
+  const restrictedFarmId = useMemo(
+    () => (allowedFarmIds && allowedFarmIds.length === 1 ? allowedFarmIds[0] : null),
+    [allowedFarmIds]
+  );
+
+  const isFarmRestricted = allowedFarmIds !== null;
+
+  // Mantém o filtro de fazenda coerente com o escopo de fazendas autorizadas
   useEffect(() => {
     if (restrictedFarmId) {
-      setFiltersState(prev => ({
+      setFiltersState((prev) => ({
         ...prev,
         farmId: restrictedFarmId,
         sector: 'all',
         supervisor: 'all',
-        variety: 'all'
+        variety: 'all',
       }));
+    } else if (allowedFarmIds && allowedFarmIds.length > 1) {
+      setFiltersState((prev) => {
+        if (prev.farmId !== 'all' && !allowedFarmIds.includes(prev.farmId)) {
+          return {
+            ...prev,
+            farmId: 'all',
+            sector: 'all',
+            supervisor: 'all',
+            variety: 'all',
+          };
+        }
+        return prev;
+      });
     }
-  }, [restrictedFarmId]);
+  }, [restrictedFarmId, allowedFarmIds]);
 
   const setFilters: React.Dispatch<React.SetStateAction<DashboardFilters>> = useCallback(
     (updater) => {
-      setFiltersState(prev => {
+      setFiltersState((prev) => {
         const next = typeof updater === 'function' ? updater(prev) : updater;
         if (restrictedFarmId) {
           return { ...next, farmId: restrictedFarmId };
         }
+        if (
+          allowedFarmIds &&
+          next.farmId !== 'all' &&
+          !allowedFarmIds.includes(next.farmId)
+        ) {
+          return { ...next, farmId: 'all' };
+        }
         return next;
       });
     },
-    [restrictedFarmId]
+    [restrictedFarmId, allowedFarmIds]
   );
 
   const loadUsersAndInvites = useCallback(async () => {
@@ -503,7 +887,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await res.json();
       if (!res.ok) {
-        return { success: false, message: data.error || 'Não foi possível ativar o acesso de administradora.' };
+        return {
+          success: false,
+          message: data.error || 'Não foi possível ativar o acesso de administradora.',
+        };
       }
       if (typeof window !== 'undefined') {
         window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, data.token);
@@ -517,7 +904,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       AppStorageService.setCurrentUser(data.user);
       return { success: true, accessLink: data.accessLink as UserInviteLink | undefined };
     } catch {
-      return { success: false, message: 'Erro de comunicação ao ativar acesso de administradora.' };
+      return {
+        success: false,
+        message: 'Erro de comunicação ao ativar acesso de administradora.',
+      };
     }
   }, []);
 
@@ -543,165 +933,400 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setFiltersState(DEFAULT_FILTERS);
   }, [authToken]);
 
-  const saveManagedUser = useCallback(async (input: SaveManagedUserInput) => {
-    if (!authToken || !isAdmin) {
-      return { success: false, message: 'Somente o administrador pode gerenciar usuários.' };
-    }
-    try {
-      const isEdit = Boolean(input.id);
-      const res = await fetch(isEdit ? `/api/users/${encodeURIComponent(input.id!)}` : '/api/users', {
-        method: isEdit ? 'PUT' : 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify(input),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast('error', 'Erro ao salvar usuário', data.error);
-        return { success: false, message: data.error || 'Erro ao salvar usuário.' };
+  const saveManagedUser = useCallback(
+    async (input: SaveManagedUserInput) => {
+      if (!authToken || !isAdmin) {
+        return { success: false, message: 'Somente o administrador pode gerenciar usuários.' };
       }
-      if (data.user?.id === currentUser.id) {
-        setAuthenticatedUser(data.user);
-        AppStorageService.setCurrentUser(data.user);
-      }
-      await loadUsersAndInvites();
-      showToast(
-        'success',
-        isEdit ? 'Usuário atualizado' : 'Usuário cadastrado com QR Code',
-        isEdit
-          ? `${data.user.name} salvo com sucesso.`
-          : `${data.user.name} cadastrado. QR Code e Link prontos para uso.`
-      );
-      return {
-        success: true,
-        message: 'Usuário salvo com sucesso.',
-        user: data.user as UserProfile,
-        invite: data.invite as UserInviteLink | undefined,
-      };
-    } catch {
-      return { success: false, message: 'Erro de comunicação ao salvar usuário.' };
-    }
-  }, [authToken, isAdmin, currentUser.id, loadUsersAndInvites, showToast]);
+      try {
+        const isEdit = Boolean(input.id);
+        const res = await fetch(
+          isEdit ? `/api/users/${encodeURIComponent(input.id!)}` : '/api/users',
+          {
+            method: isEdit ? 'PUT' : 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify(input),
+          }
+        );
+        const data = await res.json();
+        if (!res.ok) {
+          showToast('error', 'Erro ao salvar usuário', data.error);
+          return { success: false, message: data.error || 'Erro ao salvar usuário.' };
+        }
+        if (data.user?.id === currentUser.id) {
+          setAuthenticatedUser(data.user);
+          AppStorageService.setCurrentUser(data.user);
+        }
+        await loadUsersAndInvites();
 
-  const toggleManagedUserStatus = useCallback(async (userId: string, status: UserStatus) => {
-    if (!authToken || !isAdmin) {
-      return { success: false, message: 'Somente o administrador pode bloquear ou ativar usuários.' };
-    }
-    try {
-      const res = await fetch(`/api/users/${encodeURIComponent(userId)}/status`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ status }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast('error', 'Operação não permitida', data.error);
-        return { success: false, message: data.error || 'Erro ao atualizar status.' };
-      }
-      await loadUsersAndInvites();
-      showToast(
-        status === 'Ativo' ? 'success' : 'warning',
-        status === 'Ativo' ? 'Usuário ativado' : 'Usuário bloqueado',
-        `${data.user.name} agora está ${status}.`
-      );
-      return { success: true, message: `Status atualizado para ${status}.` };
-    } catch {
-      return { success: false, message: 'Erro de comunicação ao alterar status.' };
-    }
-  }, [authToken, isAdmin, loadUsersAndInvites, showToast]);
+        const fbUser = firebaseUserRef.current;
+        if (fbUser && isFirebaseAdminRef.current) {
+          if (data.user) {
+            void saveUserToCloud(data.user as UserProfile, fbUser).catch(() => {});
+          }
+          if (data.invite) {
+            void saveInviteToCloud(data.invite as UserInviteLink, fbUser).catch(() => {});
+          }
+        }
 
-  const deleteManagedUser = useCallback(async (userId: string) => {
-    if (!authToken || !isAdmin) {
-      return { success: false, message: 'Somente o administrador pode excluir usuários.' };
-    }
-    try {
-      const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast('error', 'Não foi possível excluir', data.error);
-        return { success: false, message: data.error || 'Erro ao excluir usuário.' };
+        showToast(
+          'success',
+          isEdit ? 'Usuário atualizado' : 'Usuário cadastrado com QR Code',
+          isEdit
+            ? `${data.user.name} salvo com sucesso.`
+            : `${data.user.name} cadastrado. QR Code e Link prontos para uso.`
+        );
+        return {
+          success: true,
+          message: 'Usuário salvo com sucesso.',
+          user: data.user as UserProfile,
+          invite: data.invite as UserInviteLink | undefined,
+        };
+      } catch {
+        return { success: false, message: 'Erro de comunicação ao salvar usuário.' };
       }
-      await loadUsersAndInvites();
-      showToast('success', 'Usuário excluído', 'Cadastro e links de acesso removidos com segurança.');
-      return { success: true, message: 'Usuário excluído.' };
-    } catch {
-      return { success: false, message: 'Erro de comunicação ao excluir usuário.' };
-    }
-  }, [authToken, isAdmin, loadUsersAndInvites, showToast]);
+    },
+    [authToken, isAdmin, currentUser.id, loadUsersAndInvites, showToast]
+  );
 
-  const createUserInvite = useCallback(async (userId: string, expiresInHours: number, revokePrevious?: boolean) => {
-    if (!authToken || !isAdmin) {
-      return { success: false, message: 'Somente o administrador pode gerar links de acesso.' };
-    }
-    try {
-      const res = await fetch('/api/invites', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ userId, expiresInHours, revokePrevious }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast('error', 'Erro ao gerar acesso', data.error);
-        return { success: false, message: data.error || 'Erro ao gerar acesso.' };
+  const toggleManagedUserStatus = useCallback(
+    async (userId: string, status: UserStatus) => {
+      if (!authToken || !isAdmin) {
+        return {
+          success: false,
+          message: 'Somente o administrador pode bloquear ou ativar usuários.',
+        };
       }
-      await loadUsersAndInvites();
-      showToast('success', 'QR Code & Link gerados', 'Acesso pronto para compartilhamento.');
-      return { success: true, message: 'Acesso gerado.', invite: data.invite as UserInviteLink };
-    } catch {
-      return { success: false, message: 'Erro ao gerar link de acesso.' };
-    }
-  }, [authToken, isAdmin, loadUsersAndInvites, showToast]);
+      try {
+        const res = await fetch(`/api/users/${encodeURIComponent(userId)}/status`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ status }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast('error', 'Operação não permitida', data.error);
+          return { success: false, message: data.error || 'Erro ao atualizar status.' };
+        }
+        await loadUsersAndInvites();
 
-  const revokeUserInvite = useCallback(async (inviteId: string) => {
-    if (!authToken || !isAdmin) {
-      return { success: false, message: 'Somente o administrador pode revogar links.' };
-    }
-    try {
-      const res = await fetch(`/api/invites/${encodeURIComponent(inviteId)}/revoke`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast('error', 'Erro ao revogar', data.error);
-        return { success: false, message: data.error || 'Erro ao revogar acesso.' };
+        const fbUser = firebaseUserRef.current;
+        if (fbUser && isFirebaseAdminRef.current && data.user) {
+          void saveUserToCloud(data.user as UserProfile, fbUser).catch(() => {});
+        }
+
+        showToast(
+          status === 'Ativo' ? 'success' : 'warning',
+          status === 'Ativo' ? 'Usuário ativado' : 'Usuário bloqueado',
+          `${data.user.name} agora está ${status}.`
+        );
+        return { success: true, message: `Status atualizado para ${status}.` };
+      } catch {
+        return { success: false, message: 'Erro de comunicação ao alterar status.' };
       }
-      await loadUsersAndInvites();
-      showToast('info', 'Acesso revogado', 'Este QR Code e link não poderão mais ser utilizados.');
-      return { success: true, message: 'Link revogado.' };
-    } catch {
-      return { success: false, message: 'Erro ao revogar acesso.' };
-    }
-  }, [authToken, isAdmin, loadUsersAndInvites, showToast]);
+    },
+    [authToken, isAdmin, loadUsersAndInvites, showToast]
+  );
 
-  const refreshState = useCallback(() => {
-    setFarms(AppStorageService.getFarms());
-    setSectors(AppStorageService.getSectors());
-    setParcels(AppStorageService.getParcels());
-    setPlastics(AppStorageService.getPlastics());
-    setStock(AppStorageService.getStock());
-    setMovements(AppStorageService.getMovements());
-    setInstallations(AppStorageService.getInstallations());
-    setRemovals(AppStorageService.getRemovals());
-    setAuditLogs(AppStorageService.getAuditLogs());
-    setSerroplastRecords(AppStorageService.getSerroplastRecords());
-    setActivities(AppStorageService.getActivities());
-    setActivityTypes(AppStorageService.getActivityTypes());
-    setPlasticulturePlanActivities(AppStorageService.getPlasticulturePlanActivities());
-    setPlasticultureCatalogItems(AppStorageService.getPlasticultureCatalogItems());
-    setCoveredHectareValue(AppStorageService.getCoveredHectareValue());
+  const deleteManagedUser = useCallback(
+    async (userId: string) => {
+      if (!authToken || !isAdmin) {
+        return { success: false, message: 'Somente o administrador pode excluir usuários.' };
+      }
+      try {
+        const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast('error', 'Não foi possível excluir', data.error);
+          return { success: false, message: data.error || 'Erro ao excluir usuário.' };
+        }
+        await loadUsersAndInvites();
+
+        const fbUser = firebaseUserRef.current;
+        if (fbUser && isFirebaseAdminRef.current) {
+          void deleteUserFromCloud(userId, fbUser).catch(() => {});
+        }
+
+        showToast(
+          'success',
+          'Usuário excluído',
+          'Cadastro e links de acesso removidos com segurança.'
+        );
+        return { success: true, message: 'Usuário excluído.' };
+      } catch {
+        return { success: false, message: 'Erro de comunicação ao excluir usuário.' };
+      }
+    },
+    [authToken, isAdmin, loadUsersAndInvites, showToast]
+  );
+
+  const createUserInvite = useCallback(
+    async (userId: string, expiresInHours: number, revokePrevious?: boolean) => {
+      if (!authToken || !isAdmin) {
+        return { success: false, message: 'Somente o administrador pode gerar links de acesso.' };
+      }
+      try {
+        const res = await fetch('/api/invites', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ userId, expiresInHours, revokePrevious }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast('error', 'Erro ao gerar acesso', data.error);
+          return { success: false, message: data.error || 'Erro ao gerar acesso.' };
+        }
+        await loadUsersAndInvites();
+
+        const fbUser = firebaseUserRef.current;
+        if (fbUser && isFirebaseAdminRef.current && data.invite) {
+          void saveInviteToCloud(data.invite as UserInviteLink, fbUser).catch(() => {});
+        }
+
+        showToast('success', 'QR Code & Link gerados', 'Acesso pronto para compartilhamento.');
+        return {
+          success: true,
+          message: 'Acesso gerado.',
+          invite: data.invite as UserInviteLink,
+        };
+      } catch {
+        return { success: false, message: 'Erro ao gerar link de acesso.' };
+      }
+    },
+    [authToken, isAdmin, loadUsersAndInvites, showToast]
+  );
+
+  const revokeUserInvite = useCallback(
+    async (inviteId: string) => {
+      if (!authToken || !isAdmin) {
+        return { success: false, message: 'Somente o administrador pode revogar links.' };
+      }
+      try {
+        const res = await fetch(`/api/invites/${encodeURIComponent(inviteId)}/revoke`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast('error', 'Erro ao revogar', data.error);
+          return { success: false, message: data.error || 'Erro ao revogar acesso.' };
+        }
+        await loadUsersAndInvites();
+
+        const fbUser = firebaseUserRef.current;
+        if (fbUser && isFirebaseAdminRef.current && data.invite) {
+          void saveInviteToCloud(data.invite as UserInviteLink, fbUser).catch(() => {});
+        }
+
+        showToast(
+          'info',
+          'Acesso revogado',
+          'Este QR Code e link não poderão mais ser utilizados.'
+        );
+        return { success: true, message: 'Link revogado.' };
+      } catch {
+        return { success: false, message: 'Erro ao revogar acesso.' };
+      }
+    },
+    [authToken, isAdmin, loadUsersAndInvites, showToast]
+  );
+
+  const applySnapshotToState = useCallback((snap: WorkspaceSnapshotData) => {
+    setFarms(snap.farms);
+    setSectors(snap.sectors);
+    setParcels(snap.parcels);
+    setPlastics(snap.plastics);
+    setStock(snap.stock);
+    setMovements(snap.movements);
+    setInstallations(snap.installations);
+    setRemovals(snap.removals);
+    setAuditLogs(snap.auditLogs);
+    setSerroplastRecords(snap.serroplastRecords);
+    setActivities(snap.activities);
+    setActivityTypes(snap.activityTypes);
+    setPlasticulturePlanActivities(snap.plasticulturePlanActivities);
+    setPlasticultureCatalogItems(snap.plasticultureCatalogItems);
+    setCoveredHectareValue(snap.coveredHectareValue);
   }, []);
+
+  const syncCollectionsWithCloud = useCallback(
+    async (
+      prev: WorkspaceSnapshotData,
+      next: WorkspaceSnapshotData,
+      collections: SyncCollectionKey[]
+    ) => {
+      const user = firebaseUserRef.current;
+      if (!user || !user.emailVerified) return;
+
+      setFirebaseSyncStatus('syncing');
+      try {
+        const tasks: Promise<void>[] = [];
+        for (const key of collections) {
+          switch (key) {
+            case 'farms':
+              tasks.push(syncDiffToCloud('farms', prev.farms, next.farms, user, CloudSerializers.farm));
+              break;
+            case 'sectors':
+              tasks.push(
+                syncDiffToCloud('sectors', prev.sectors, next.sectors, user, CloudSerializers.sector)
+              );
+              break;
+            case 'parcels':
+              tasks.push(
+                syncDiffToCloud('parcels', prev.parcels, next.parcels, user, CloudSerializers.parcel)
+              );
+              break;
+            case 'plastics':
+              tasks.push(
+                syncDiffToCloud('plastics', prev.plastics, next.plastics, user, CloudSerializers.plastic)
+              );
+              break;
+            case 'stock':
+              tasks.push(syncDiffToCloud('stock', prev.stock, next.stock, user, CloudSerializers.stock));
+              break;
+            case 'movements':
+              tasks.push(
+                syncDiffToCloud(
+                  'movements',
+                  prev.movements,
+                  next.movements,
+                  user,
+                  CloudSerializers.movement
+                )
+              );
+              break;
+            case 'installations':
+              tasks.push(
+                syncDiffToCloud(
+                  'installations',
+                  prev.installations,
+                  next.installations,
+                  user,
+                  CloudSerializers.installation
+                )
+              );
+              break;
+            case 'removals':
+              tasks.push(
+                syncDiffToCloud(
+                  'removals',
+                  prev.removals,
+                  next.removals,
+                  user,
+                  CloudSerializers.removal
+                )
+              );
+              break;
+            case 'serroplastRecords':
+              tasks.push(
+                syncDiffToCloud(
+                  'serroplastRecords',
+                  prev.serroplastRecords,
+                  next.serroplastRecords,
+                  user,
+                  CloudSerializers.serroplast
+                )
+              );
+              break;
+            case 'activities':
+              tasks.push(
+                syncDiffToCloud(
+                  'activities',
+                  prev.activities,
+                  next.activities,
+                  user,
+                  CloudSerializers.activity
+                )
+              );
+              break;
+            case 'activityTypes':
+              tasks.push(
+                syncDiffToCloud(
+                  'activityTypes',
+                  prev.activityTypes,
+                  next.activityTypes,
+                  user,
+                  CloudSerializers.activityType
+                )
+              );
+              break;
+            case 'plasticulturePlanActivities':
+              tasks.push(
+                syncDiffToCloud(
+                  'planActivities',
+                  prev.plasticulturePlanActivities,
+                  next.plasticulturePlanActivities,
+                  user,
+                  CloudSerializers.planActivity
+                )
+              );
+              break;
+            case 'plasticultureCatalogItems':
+              tasks.push(
+                syncDiffToCloud(
+                  'catalogItems',
+                  prev.plasticultureCatalogItems,
+                  next.plasticultureCatalogItems,
+                  user,
+                  CloudSerializers.catalogItem
+                )
+              );
+              break;
+            case 'auditLogs':
+              tasks.push(
+                syncDiffToCloud(
+                  'auditLogs',
+                  prev.auditLogs,
+                  next.auditLogs,
+                  user,
+                  CloudSerializers.auditLog,
+                  { allowUpdate: false, allowDelete: false }
+                )
+              );
+              break;
+            case 'coveredHectareValue':
+              if (prev.coveredHectareValue !== next.coveredHectareValue) {
+                tasks.push(saveSettingToCloud(next.coveredHectareValue, user));
+              }
+              break;
+          }
+        }
+        await Promise.all(tasks);
+        setFirebaseSyncStatus('synced');
+        setFirebaseSyncError(null);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Falha ao sincronizar alteração no Firebase.';
+        setFirebaseSyncStatus('error');
+        setFirebaseSyncError(msg);
+        showToast('error', 'Erro ao salvar na nuvem', 'A alteração foi salva localmente, mas falhou no Firebase.');
+      }
+    },
+    [showToast]
+  );
+
+  const commitMutation = useCallback(
+    <T,>(collections: SyncCollectionKey[], action: () => T): T => {
+      const prev = captureLocalSnapshot();
+      const result = action();
+      const next = captureLocalSnapshot();
+      applySnapshotToState(next);
+      void syncCollectionsWithCloud(prev, next, [...collections, 'auditLogs']);
+      return result;
+    },
+    [applySnapshotToState, syncCollectionsWithCloud]
+  );
 
   const hasPermission = useCallback(
     (key: UserPermissionKey): boolean => {
@@ -712,199 +1337,265 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const canPerform = useCallback(
-    (action: 'CREATE_MASTER' | 'EDIT_MASTER' | 'STOCK_OPERATION' | 'INSTALLATION' | 'REMOVAL' | 'SYSTEM_CONFIG'): boolean => {
+    (
+      action:
+        | 'CREATE_MASTER'
+        | 'EDIT_MASTER'
+        | 'STOCK_OPERATION'
+        | 'INSTALLATION'
+        | 'REMOVAL'
+        | 'SYSTEM_CONFIG'
+    ): boolean => {
       if (!isAuthenticated || currentUser.status !== 'Ativo') return false;
       if (action === 'SYSTEM_CONFIG') return currentUser.role === 'Administrador';
       if (action === 'CREATE_MASTER') {
-        return userHasPermission(currentUser, 'create_records') && userHasPermission(currentUser, 'access_catalogs');
+        return (
+          userHasPermission(currentUser, 'manage_catalogs') ||
+          (userHasPermission(currentUser, 'access_catalogs') &&
+            userHasPermission(currentUser, 'create_records'))
+        );
       }
       if (action === 'EDIT_MASTER') {
-        return userHasPermission(currentUser, 'edit_records') && userHasPermission(currentUser, 'access_catalogs');
+        return (
+          userHasPermission(currentUser, 'manage_catalogs') ||
+          (userHasPermission(currentUser, 'access_catalogs') &&
+            userHasPermission(currentUser, 'edit_records'))
+        );
       }
       if (action === 'STOCK_OPERATION') {
-        return userHasPermission(currentUser, 'create_records') || userHasPermission(currentUser, 'edit_records');
+        return userHasPermission(currentUser, 'manage_stock');
       }
-      if (action === 'INSTALLATION' || action === 'REMOVAL') {
-        return userHasPermission(currentUser, 'create_records');
+      if (action === 'INSTALLATION') {
+        return userHasPermission(currentUser, 'manage_installations');
+      }
+      if (action === 'REMOVAL') {
+        return userHasPermission(currentUser, 'manage_removals');
       }
       return false;
     },
     [isAuthenticated, currentUser]
   );
 
+  const canModifyCatalog = useCallback(
+    (isEdit: boolean): boolean =>
+      hasPermission('manage_catalogs') ||
+      (hasPermission('access_catalogs') && hasPermission(isEdit ? 'edit_records' : 'create_records')),
+    [hasPermission]
+  );
+
   // CADASTRO
-  const saveFarm = useCallback((farm: Farm) => {
-    const isEdit = farms.some(f => f.id === farm.id);
-    if (!hasPermission('access_catalogs') || !hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar fazendas.');
-      return;
-    }
-    AppStorageService.saveFarm(farm, currentUser);
-    refreshState();
-    showToast('success', 'Fazenda salva com sucesso!');
-  }, [farms, currentUser, hasPermission, refreshState, showToast]);
+  const saveFarm = useCallback(
+    (farm: Farm) => {
+      const isEdit = farms.some((f) => f.id === farm.id);
+      if (!canModifyCatalog(isEdit)) {
+        showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar fazendas.');
+        return;
+      }
+      commitMutation(['farms'], () => AppStorageService.saveFarm(farm, currentUser));
+      showToast('success', 'Fazenda salva com sucesso!');
+    },
+    [farms, currentUser, canModifyCatalog, commitMutation, showToast]
+  );
 
-  const saveSector = useCallback((sector: Sector) => {
-    const isEdit = sectors.some(s => s.id === sector.id);
-    if (!hasPermission('access_catalogs') || !hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar setores.');
-      return;
-    }
-    AppStorageService.saveSector(sector, currentUser);
-    refreshState();
-    showToast('success', 'Setor salvo com sucesso!');
-  }, [sectors, currentUser, hasPermission, refreshState, showToast]);
+  const saveSector = useCallback(
+    (sector: Sector) => {
+      const isEdit = sectors.some((s) => s.id === sector.id);
+      if (!canModifyCatalog(isEdit)) {
+        showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar setores.');
+        return;
+      }
+      commitMutation(['sectors'], () => AppStorageService.saveSector(sector, currentUser));
+      showToast('success', 'Setor salvo com sucesso!');
+    },
+    [sectors, currentUser, canModifyCatalog, commitMutation, showToast]
+  );
 
-  const saveParcel = useCallback((parcel: Parcel) => {
-    const isEdit = parcels.some(p => p.id === parcel.id);
-    if (!hasPermission('access_catalogs') || !hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar parcelas.');
-      return;
-    }
-    AppStorageService.saveParcel(parcel, currentUser);
-    refreshState();
-    showToast('success', 'Parcela salva com sucesso!');
-  }, [parcels, currentUser, hasPermission, refreshState, showToast]);
+  const saveParcel = useCallback(
+    (parcel: Parcel) => {
+      const isEdit = parcels.some((p) => p.id === parcel.id);
+      if (!canModifyCatalog(isEdit)) {
+        showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar parcelas.');
+        return;
+      }
+      commitMutation(['parcels', 'farms'], () => AppStorageService.saveParcel(parcel, currentUser));
+      showToast('success', 'Parcela salva com sucesso!');
+    },
+    [parcels, currentUser, canModifyCatalog, commitMutation, showToast]
+  );
 
-  const confirmParcelSituation = useCallback((params: Omit<Parameters<typeof AppStorageService.confirmParcelSituation>[0], 'currentUser'>) => {
-    if (!hasPermission('edit_records')) {
-      const msg = 'Você não tem permissão para confirmar ou editar situações de parcelas.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.confirmParcelSituation({ ...params, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Situação Confirmada', res.message);
-    } else {
-      showToast('error', 'Erro', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const confirmParcelSituation = useCallback(
+    (params: Omit<Parameters<typeof AppStorageService.confirmParcelSituation>[0], 'currentUser'>) => {
+      if (!hasPermission('confirm_covered_areas')) {
+        const msg = 'Você não tem permissão para confirmar cobertura ou estrutura de parcelas.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['parcels', 'serroplastRecords'], () =>
+        AppStorageService.confirmParcelSituation({ ...params, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Situação Confirmada', res.message);
+      } else {
+        showToast('error', 'Erro', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const addCoverageToParcel = useCallback((params: Omit<Parameters<typeof AppStorageService.addCoverageToParcel>[0], 'currentUser'>) => {
-    if (!hasPermission('create_records')) {
-      const msg = 'Você não tem permissão para registrar novas coberturas.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.addCoverageToParcel({ ...params, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Cobertura Registrada', res.message);
-    } else {
-      showToast('error', 'Erro', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const addCoverageToParcel = useCallback(
+    (params: Omit<Parameters<typeof AppStorageService.addCoverageToParcel>[0], 'currentUser'>) => {
+      if (!hasPermission('confirm_covered_areas') && !hasPermission('manage_installations')) {
+        const msg = 'Você não tem permissão para registrar novas coberturas.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['parcels', 'serroplastRecords'], () =>
+        AppStorageService.addCoverageToParcel({ ...params, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Cobertura Registrada', res.message);
+      } else {
+        showToast('error', 'Erro', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const importOfficialParcels = useCallback((newParcels: Parcel[]) => {
-    if (!hasPermission('access_catalogs') || !hasPermission('create_records')) {
-      const msg = 'Você não tem permissão para importar parcelas.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg, count: 0 };
-    }
-    const res = AppStorageService.importOfficialParcels(newParcels, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Importação Concluída', res.message);
-    } else {
-      showToast('error', 'Erro na Importação', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const importOfficialParcels = useCallback(
+    (newParcels: Parcel[]) => {
+      if (!hasPermission('import_official_data')) {
+        const msg = 'Você não tem permissão para importar parcelas oficiais.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg, count: 0 };
+      }
+      const res = commitMutation(['parcels', 'farms'], () =>
+        AppStorageService.importOfficialParcels(newParcels, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Importação Concluída', res.message);
+      } else {
+        showToast('error', 'Erro na Importação', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const savePlastic = useCallback((plastic: PlasticMaterial) => {
-    const isEdit = plastics.some(p => p.id === plastic.id);
-    if (!hasPermission('access_catalogs') || !hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar plásticos.');
-      return;
-    }
-    AppStorageService.savePlastic(plastic, currentUser);
-    refreshState();
-    showToast('success', 'Material plástico salvo com sucesso!');
-  }, [plastics, currentUser, hasPermission, refreshState, showToast]);
+  const savePlastic = useCallback(
+    (plastic: PlasticMaterial) => {
+      const isEdit = plastics.some((p) => p.id === plastic.id);
+      if (!canModifyCatalog(isEdit)) {
+        showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar plásticos.');
+        return;
+      }
+      commitMutation(['plastics'], () => AppStorageService.savePlastic(plastic, currentUser));
+      showToast('success', 'Material plástico salvo com sucesso!');
+    },
+    [plastics, currentUser, canModifyCatalog, commitMutation, showToast]
+  );
 
   // ESTOQUE & MOVIMENTAÇÕES
-  const addStockEntry = useCallback((params: Omit<Parameters<typeof AppStorageService.addStockEntry>[0], 'currentUser'>) => {
-    if (!hasPermission('create_records')) {
-      const msg = 'Você não tem permissão para lançar entradas de estoque.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.addStockEntry({ ...params, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Entrada concluída', res.message);
-    } else {
-      showToast('error', 'Erro na entrada', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const addStockEntry = useCallback(
+    (params: Omit<Parameters<typeof AppStorageService.addStockEntry>[0], 'currentUser'>) => {
+      if (!hasPermission('manage_stock')) {
+        const msg = 'Você não tem permissão para movimentar ou lançar entradas de estoque.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['stock', 'movements'], () =>
+        AppStorageService.addStockEntry({ ...params, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Entrada concluída', res.message);
+      } else {
+        showToast('error', 'Erro na entrada', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const addStockExit = useCallback((params: Omit<Parameters<typeof AppStorageService.addStockExit>[0], 'currentUser'>) => {
-    if (!hasPermission('create_records') && !hasPermission('edit_records')) {
-      const msg = 'Você não tem permissão para lançar baixas de estoque.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.addStockExit({ ...params, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Baixa concluída', res.message);
-    } else {
-      showToast('error', 'Erro na baixa', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const addStockExit = useCallback(
+    (params: Omit<Parameters<typeof AppStorageService.addStockExit>[0], 'currentUser'>) => {
+      if (!hasPermission('manage_stock')) {
+        const msg = 'Você não tem permissão para lançar baixas de estoque.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['stock', 'movements'], () =>
+        AppStorageService.addStockExit({ ...params, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Baixa concluída', res.message);
+      } else {
+        showToast('error', 'Erro na baixa', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const transferStock = useCallback((params: Omit<Parameters<typeof AppStorageService.transferStock>[0], 'currentUser'>) => {
-    if (!hasPermission('create_records') && !hasPermission('edit_records')) {
-      const msg = 'Você não tem permissão para transferir estoque.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.transferStock({ ...params, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Transferência realizada', res.message);
-    } else {
-      showToast('error', 'Falha na transferência', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const transferStock = useCallback(
+    (params: Omit<Parameters<typeof AppStorageService.transferStock>[0], 'currentUser'>) => {
+      if (!hasPermission('manage_stock')) {
+        const msg = 'Você não tem permissão para transferir estoque.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['stock', 'movements'], () =>
+        AppStorageService.transferStock({ ...params, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Transferência realizada', res.message);
+      } else {
+        showToast('error', 'Falha na transferência', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const registerInstallation = useCallback((params: Omit<Parameters<typeof AppStorageService.registerInstallation>[0], 'currentUser'>) => {
-    if (!hasPermission('create_records')) {
-      const msg = 'Você não tem permissão para registrar instalações.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.registerInstallation({ ...params, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Instalação registrada', res.message);
-    } else {
-      showToast('error', 'Erro ao instalar', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const registerInstallation = useCallback(
+    (params: Omit<Parameters<typeof AppStorageService.registerInstallation>[0], 'currentUser'>) => {
+      if (!hasPermission('manage_installations')) {
+        const msg = 'Você não tem permissão para registrar instalações.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['installations', 'parcels', 'stock', 'movements'], () =>
+        AppStorageService.registerInstallation({ ...params, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Instalação registrada', res.message);
+      } else {
+        showToast('error', 'Erro ao instalar', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const registerRemoval = useCallback((params: Omit<Parameters<typeof AppStorageService.registerRemoval>[0], 'currentUser'>) => {
-    if (!hasPermission('create_records')) {
-      const msg = 'Você não tem permissão para registrar retiradas.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.registerRemoval({ ...params, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Retirada registrada', res.message);
-    } else {
-      showToast('error', 'Erro ao registrar retirada', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const registerRemoval = useCallback(
+    (params: Omit<Parameters<typeof AppStorageService.registerRemoval>[0], 'currentUser'>) => {
+      if (!hasPermission('manage_removals')) {
+        const msg = 'Você não tem permissão para registrar retiradas.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['removals', 'installations', 'parcels', 'stock', 'movements'], () =>
+        AppStorageService.registerRemoval({ ...params, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Retirada registrada', res.message);
+      } else {
+        showToast('error', 'Erro ao registrar retirada', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
   const resetToDefaults = useCallback(() => {
     if (!isAdmin) {
@@ -912,12 +1603,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     AppStorageService.resetToDefaults();
-    refreshState();
+    const next = captureLocalSnapshot();
+    applySnapshotToState(next);
+    const user = firebaseUserRef.current;
+    if (user && user.emailVerified) {
+      setFirebaseSyncStatus('syncing');
+      void pushFullSnapshotToCloud(user, isFirebaseAdminRef.current, next)
+        .then(() => setFirebaseSyncStatus('synced'))
+        .catch(() => setFirebaseSyncStatus('error'));
+    }
     showToast('info', 'Dados reinicializados', 'Base de dados restaurada para o padrão oficial.');
-  }, [isAdmin, refreshState, showToast]);
+  }, [isAdmin, applySnapshotToState, showToast]);
 
   const exportBackupJson = useCallback(() => {
-    if (!hasPermission('access_reports') && !isAdmin) {
+    if (!hasPermission('export_reports') && !isAdmin) {
       showToast('error', 'Acesso Negado', 'Você não tem permissão para exportar backups.');
       return;
     }
@@ -934,323 +1633,452 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Backup exportado', 'Arquivo JSON baixado com sucesso.');
   }, [hasPermission, isAdmin, showToast]);
 
-  const importBackupJson = useCallback((content: string) => {
-    if (!isAdmin) {
-      const msg = 'Somente o administrador pode restaurar backups completos.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.importData(content, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Backup restaurado', res.message);
-    } else {
-      showToast('error', 'Erro no backup', res.message);
-    }
-    return res;
-  }, [isAdmin, currentUser, refreshState, showToast]);
+  const importBackupJson = useCallback(
+    (content: string) => {
+      if (!isAdmin) {
+        const msg = 'Somente o administrador pode restaurar backups completos.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = AppStorageService.importData(content, currentUser);
+      if (res.success) {
+        const next = captureLocalSnapshot();
+        applySnapshotToState(next);
+        const user = firebaseUserRef.current;
+        if (user && user.emailVerified) {
+          setFirebaseSyncStatus('syncing');
+          void pushFullSnapshotToCloud(user, isFirebaseAdminRef.current, next)
+            .then(() => setFirebaseSyncStatus('synced'))
+            .catch(() => setFirebaseSyncStatus('error'));
+        }
+        showToast('success', 'Backup restaurado', res.message);
+      } else {
+        showToast('error', 'Erro no backup', res.message);
+      }
+      return res;
+    },
+    [isAdmin, currentUser, applySnapshotToState, showToast]
+  );
 
   // SERROPLAST
-  const saveSerroplastRecord = useCallback((record: SerroplastRecord) => {
-    const isEdit = serroplastRecords.some(r => r.id === record.id);
-    if (!hasPermission('access_covered_areas') || !hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      showToast('error', 'Acesso Negado', 'Você não tem permissão para salvar registros de áreas cobertas.');
-      return;
-    }
-    AppStorageService.saveSerroplastRecord(record, currentUser);
-    refreshState();
-    showToast('success', 'Registro Serroplast salvo', `Parcela ${record.parcela} (${record.sigla}) atualizada.`);
-  }, [serroplastRecords, currentUser, hasPermission, refreshState, showToast]);
+  const saveSerroplastRecord = useCallback(
+    (record: SerroplastRecord) => {
+      const isEdit = serroplastRecords.some((r) => r.id === record.id);
+      if (
+        !hasPermission('access_covered_areas') ||
+        (!hasPermission('confirm_covered_areas') &&
+          !hasPermission(isEdit ? 'edit_records' : 'create_records'))
+      ) {
+        showToast(
+          'error',
+          'Acesso Negado',
+          'Você não tem permissão para salvar registros de áreas cobertas.'
+        );
+        return;
+      }
+      commitMutation(['serroplastRecords'], () =>
+        AppStorageService.saveSerroplastRecord(record, currentUser)
+      );
+      showToast(
+        'success',
+        'Registro Serroplast salvo',
+        `Parcela ${record.parcela} (${record.sigla}) atualizada.`
+      );
+    },
+    [serroplastRecords, currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const toggleSerroplastStatus = useCallback((id: string, ativo: boolean, motivo?: string) => {
-    if (!hasPermission('access_covered_areas') || !hasPermission('edit_records')) {
-      const msg = 'Você não tem permissão para alterar status de registros Serroplast.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.toggleSerroplastStatus({ id, ativo, motivo, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast(ativo ? 'success' : 'info', ativo ? 'Registro reativado' : 'Registro inativado', res.message);
-    } else {
-      showToast('error', 'Erro', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const toggleSerroplastStatus = useCallback(
+    (id: string, ativo: boolean, motivo?: string) => {
+      if (
+        !hasPermission('access_covered_areas') ||
+        (!hasPermission('confirm_covered_areas') && !hasPermission('edit_records'))
+      ) {
+        const msg = 'Você não tem permissão para alterar status de registros Serroplast.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['serroplastRecords'], () =>
+        AppStorageService.toggleSerroplastStatus({ id, ativo, motivo, currentUser })
+      );
+      if (res.success) {
+        showToast(
+          ativo ? 'success' : 'info',
+          ativo ? 'Registro reativado' : 'Registro inativado',
+          res.message
+        );
+      } else {
+        showToast('error', 'Erro', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const importSerroplastBatch = useCallback((records: SerroplastRecord[]) => {
-    if (!hasPermission('access_covered_areas') || !hasPermission('create_records')) {
-      const msg = 'Você não tem permissão para importar lotes Serroplast.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, addedCount: 0, updatedCount: 0, total: 0, message: msg };
-    }
-    const res = AppStorageService.importSerroplastBatch(records, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Importação Serroplast', res.message);
-    } else {
-      showToast('error', 'Falha na Importação', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const importSerroplastBatch = useCallback(
+    (records: SerroplastRecord[]) => {
+      if (
+        !hasPermission('import_official_data') &&
+        !(hasPermission('access_covered_areas') && hasPermission('create_records'))
+      ) {
+        const msg = 'Você não tem permissão para importar lotes Serroplast.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, addedCount: 0, updatedCount: 0, total: 0, message: msg };
+      }
+      const res = commitMutation(['serroplastRecords'], () =>
+        AppStorageService.importSerroplastBatch(records, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Importação Serroplast', res.message);
+      } else {
+        showToast('error', 'Falha na Importação', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
   // ATIVIDADES
-  const saveActivity = useCallback((activity: PlasticultureActivity) => {
-    const isEdit = activities.some(a => a.id === activity.id);
-    if (!hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      const msg = isEdit ? 'Você não tem permissão para editar registros.' : 'Você não tem permissão para cadastrar novos registros.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.saveActivity(activity, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Atividade Salva', res.message);
-    } else {
-      showToast('error', 'Erro', res.message);
-    }
-    return res;
-  }, [activities, currentUser, hasPermission, refreshState, showToast]);
+  const saveActivity = useCallback(
+    (activity: PlasticultureActivity) => {
+      const isEdit = activities.some((a) => a.id === activity.id);
+      if (!hasPermission(isEdit ? 'edit_records' : 'create_records')) {
+        const msg = isEdit
+          ? 'Você não tem permissão para editar registros.'
+          : 'Você não tem permissão para cadastrar novos registros.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['activities'], () =>
+        AppStorageService.saveActivity(activity, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Atividade Salva', res.message);
+      } else {
+        showToast('error', 'Erro', res.message);
+      }
+      return res;
+    },
+    [activities, currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const updateActivityStatus = useCallback((activityId: string, status: ActivityStatus, notes?: string) => {
-    if (!hasPermission('edit_records')) {
-      const msg = 'Você não tem permissão para editar registros.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.updateActivityStatus({ activityId, status, notes, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Status Atualizado', res.message);
-    } else {
-      showToast('error', 'Erro', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const updateActivityStatus = useCallback(
+    (activityId: string, status: ActivityStatus, notes?: string) => {
+      if (!hasPermission('edit_records')) {
+        const msg = 'Você não tem permissão para editar registros.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['activities'], () =>
+        AppStorageService.updateActivityStatus({ activityId, status, notes, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Status Atualizado', res.message);
+      } else {
+        showToast('error', 'Erro', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const deleteActivity = useCallback((activityId: string) => {
-    if (!hasPermission('delete_records')) {
-      const msg = 'Você não tem permissão para excluir registros.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.deleteActivity(activityId, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Atividade Excluída', res.message);
-    } else {
-      showToast('error', 'Erro ao Excluir', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const deleteActivity = useCallback(
+    (activityId: string) => {
+      if (!hasPermission('delete_records')) {
+        const msg = 'Você não tem permissão para excluir registros.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['activities'], () =>
+        AppStorageService.deleteActivity(activityId, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Atividade Excluída', res.message);
+      } else {
+        showToast('error', 'Erro ao Excluir', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const saveActivityType = useCallback((params: { id?: string; name: string; active?: boolean }) => {
-    const isEdit = Boolean(params.id);
-    if (!hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      const msg = 'Você não tem permissão para alterar tipos de atividade.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.saveActivityType({ ...params, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Tipo de Atividade', res.message);
-    } else {
-      showToast('error', 'Atenção', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const saveActivityType = useCallback(
+    (params: { id?: string; name: string; active?: boolean }) => {
+      const isEdit = Boolean(params.id);
+      if (!hasPermission(isEdit ? 'edit_records' : 'create_records')) {
+        const msg = 'Você não tem permissão para alterar tipos de atividade.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['activityTypes'], () =>
+        AppStorageService.saveActivityType({ ...params, currentUser })
+      );
+      if (res.success) {
+        showToast('success', 'Tipo de Atividade', res.message);
+      } else {
+        showToast('error', 'Atenção', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const deleteActivityType = useCallback((id: string) => {
-    if (!hasPermission('delete_records')) {
-      const msg = 'Você não tem permissão para excluir registros.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.deleteActivityType(id, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Tipo Excluído', res.message);
-    } else {
-      showToast('error', 'Não foi possível excluir', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const deleteActivityType = useCallback(
+    (id: string) => {
+      if (!hasPermission('delete_records')) {
+        const msg = 'Você não tem permissão para excluir registros.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['activityTypes'], () =>
+        AppStorageService.deleteActivityType(id, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Tipo Excluído', res.message);
+      } else {
+        showToast('error', 'Não foi possível excluir', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
   // ATIVIDADES DE PLASTICULTURA (PLANO PARREIRAL 2027)
-  const savePlasticulturePlanActivity = useCallback((activity: PlasticulturePlanActivity) => {
-    const isEdit = plasticulturePlanActivities.some(a => a.id === activity.id);
-    if (!hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      const msg = isEdit ? 'Você não tem permissão para editar registros.' : 'Você não tem permissão para cadastrar novos registros.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.savePlasticulturePlanActivity(activity, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Atividade Salva', res.message);
-    } else {
-      showToast('error', 'Erro ao Salvar', res.message);
-    }
-    return res;
-  }, [plasticulturePlanActivities, currentUser, hasPermission, refreshState, showToast]);
+  const savePlasticulturePlanActivity = useCallback(
+    (activity: PlasticulturePlanActivity) => {
+      const isEdit = plasticulturePlanActivities.some((a) => a.id === activity.id);
+      if (
+        !hasPermission('manage_plasticulture_activities') ||
+        !hasPermission(isEdit ? 'edit_records' : 'create_records')
+      ) {
+        const msg = isEdit
+          ? 'Você não tem permissão para editar atividades de plasticultura.'
+          : 'Você não tem permissão para cadastrar atividades de plasticultura.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['plasticulturePlanActivities'], () =>
+        AppStorageService.savePlasticulturePlanActivity(activity, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Atividade Salva', res.message);
+      } else {
+        showToast('error', 'Erro ao Salvar', res.message);
+      }
+      return res;
+    },
+    [plasticulturePlanActivities, currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const updatePlasticulturePlanActivityStatus = useCallback((activityId: string, status: PlasticulturePlanActivityStatus) => {
-    if (!hasPermission('edit_records')) {
-      const msg = 'Você não tem permissão para editar registros.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.updatePlasticulturePlanActivityStatus({ activityId, status, currentUser });
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Status Atualizado', res.message);
-    } else {
-      showToast('error', 'Erro', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const updatePlasticulturePlanActivityStatus = useCallback(
+    (activityId: string, status: PlasticulturePlanActivityStatus) => {
+      if (!hasPermission('manage_plasticulture_activities')) {
+        const msg = 'Você não tem permissão para atualizar atividades de plasticultura.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['plasticulturePlanActivities'], () =>
+        AppStorageService.updatePlasticulturePlanActivityStatus({
+          activityId,
+          status,
+          currentUser,
+        })
+      );
+      if (res.success) {
+        showToast('success', 'Status Atualizado', res.message);
+      } else {
+        showToast('error', 'Erro', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const deletePlasticulturePlanActivity = useCallback((activityId: string) => {
-    if (!hasPermission('delete_records')) {
-      const msg = 'Você não tem permissão para excluir registros.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.deletePlasticulturePlanActivity(activityId, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Atividade Excluída', res.message);
-    } else {
-      showToast('error', 'Erro ao Excluir', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const deletePlasticulturePlanActivity = useCallback(
+    (activityId: string) => {
+      if (!hasPermission('manage_plasticulture_activities') || !hasPermission('delete_records')) {
+        const msg = 'Você não tem permissão para excluir atividades de plasticultura.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['plasticulturePlanActivities'], () =>
+        AppStorageService.deletePlasticulturePlanActivity(activityId, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Atividade Excluída', res.message);
+      } else {
+        showToast('error', 'Erro ao Excluir', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
   // CADASTRO DE ITENS PARA ATIVIDADES DE PLASTICULTURA (VÍNCULO POR FAZENDA)
-  const savePlasticultureCatalogItem = useCallback((item: PlasticultureCatalogItem) => {
-    const isEdit = plasticultureCatalogItems.some(i => i.id === item.id);
-    if (!hasPermission('access_catalogs') || !hasPermission(isEdit ? 'edit_records' : 'create_records')) {
-      const msg = 'Você não tem permissão para salvar itens de cadastro.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.savePlasticultureCatalogItem(item, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Item Salvo', res.message);
-    } else {
-      showToast('error', 'Atenção', res.message);
-    }
-    return res;
-  }, [plasticultureCatalogItems, currentUser, hasPermission, refreshState, showToast]);
+  const savePlasticultureCatalogItem = useCallback(
+    (item: PlasticultureCatalogItem) => {
+      const isEdit = plasticultureCatalogItems.some((i) => i.id === item.id);
+      if (!canModifyCatalog(isEdit)) {
+        const msg = 'Você não tem permissão para salvar itens de cadastro.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['plasticultureCatalogItems'], () =>
+        AppStorageService.savePlasticultureCatalogItem(item, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Item Salvo', res.message);
+      } else {
+        showToast('error', 'Atenção', res.message);
+      }
+      return res;
+    },
+    [plasticultureCatalogItems, currentUser, canModifyCatalog, commitMutation, showToast]
+  );
 
-  const deletePlasticultureCatalogItem = useCallback((itemId: string) => {
-    if (!hasPermission('access_catalogs') || !hasPermission('delete_records')) {
-      const msg = 'Você não tem permissão para excluir itens de cadastro.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.deletePlasticultureCatalogItem(itemId, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Item Removido', res.message);
-    } else {
-      showToast('error', 'Não foi possível excluir', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const deletePlasticultureCatalogItem = useCallback(
+    (itemId: string) => {
+      if (
+        (!hasPermission('manage_catalogs') && !hasPermission('access_catalogs')) ||
+        !hasPermission('delete_records')
+      ) {
+        const msg = 'Você não tem permissão para excluir itens de cadastro.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['plasticultureCatalogItems'], () =>
+        AppStorageService.deletePlasticultureCatalogItem(itemId, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Item Removido', res.message);
+      } else {
+        showToast('error', 'Não foi possível excluir', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
-  const updateCoveredHectareValue = useCallback((value: number) => {
-    if (!hasPermission('access_covered_areas') || !hasPermission('edit_records')) {
-      const msg = 'Você não tem permissão para alterar o valor de referência por hectare.';
-      showToast('error', 'Acesso Negado', msg);
-      return { success: false, message: msg };
-    }
-    const res = AppStorageService.saveCoveredHectareValue(value, currentUser);
-    if (res.success) {
-      refreshState();
-      showToast('success', 'Valor por Hectare Atualizado', res.message);
-    } else {
-      showToast('error', 'Valor Inválido', res.message);
-    }
-    return res;
-  }, [currentUser, hasPermission, refreshState, showToast]);
+  const updateCoveredHectareValue = useCallback(
+    (value: number) => {
+      if (!hasPermission('confirm_covered_areas')) {
+        const msg = 'Você não tem permissão para alterar o valor de referência por hectare.';
+        showToast('error', 'Acesso Negado', msg);
+        return { success: false, message: msg };
+      }
+      const res = commitMutation(['coveredHectareValue'], () =>
+        AppStorageService.saveCoveredHectareValue(value, currentUser)
+      );
+      if (res.success) {
+        showToast('success', 'Valor por Hectare Atualizado', res.message);
+      } else {
+        showToast('error', 'Valor Inválido', res.message);
+      }
+      return res;
+    },
+    [currentUser, hasPermission, commitMutation, showToast]
+  );
 
   const resetFilters = useCallback(() => {
     setFiltersState({
       ...DEFAULT_FILTERS,
-      farmId: restrictedFarmId || 'all'
+      farmId: restrictedFarmId || 'all',
     });
   }, [restrictedFarmId]);
 
-  // Escopo automático por fazenda vinculada ao usuário autenticado
-  const restrictedFarmCode = useMemo(() => {
-    if (!restrictedFarmId) return null;
-    return farms.find(f => f.id === restrictedFarmId)?.code || null;
-  }, [farms, restrictedFarmId]);
+  // Escopo automático por fazendas vinculadas (uma ou múltiplas) ao usuário autenticado
+  const allowedFarmCodes = useMemo(() => {
+    if (allowedFarmIds === null) return null;
+    const set = new Set<string>();
+    farms.forEach((f) => {
+      if (allowedFarmIds.includes(f.id)) set.add(f.code);
+    });
+    return set;
+  }, [farms, allowedFarmIds]);
 
   const scopedFarms = useMemo(
-    () => (restrictedFarmId ? farms.filter(f => f.id === restrictedFarmId) : farms),
-    [farms, restrictedFarmId]
+    () => (allowedFarmIds !== null ? farms.filter((f) => allowedFarmIds.includes(f.id)) : farms),
+    [farms, allowedFarmIds]
   );
 
   const scopedSectors = useMemo(
-    () => (restrictedFarmId ? sectors.filter(s => s.farmId === restrictedFarmId) : sectors),
-    [sectors, restrictedFarmId]
+    () =>
+      allowedFarmIds !== null ? sectors.filter((s) => allowedFarmIds.includes(s.farmId)) : sectors,
+    [sectors, allowedFarmIds]
   );
 
   const scopedParcels = useMemo(
-    () => (restrictedFarmId ? parcels.filter(p => p.farmId === restrictedFarmId) : parcels),
-    [parcels, restrictedFarmId]
+    () =>
+      allowedFarmIds !== null ? parcels.filter((p) => allowedFarmIds.includes(p.farmId)) : parcels,
+    [parcels, allowedFarmIds]
   );
 
   const scopedStock = useMemo(
-    () => (restrictedFarmId ? stock.filter(s => s.farmId === restrictedFarmId) : stock),
-    [stock, restrictedFarmId]
+    () => (allowedFarmIds !== null ? stock.filter((s) => allowedFarmIds.includes(s.farmId)) : stock),
+    [stock, allowedFarmIds]
   );
 
   const scopedMovements = useMemo(
-    () => (restrictedFarmId ? movements.filter(m => m.farmId === restrictedFarmId) : movements),
-    [movements, restrictedFarmId]
+    () =>
+      allowedFarmIds !== null
+        ? movements.filter((m) => allowedFarmIds.includes(m.farmId))
+        : movements,
+    [movements, allowedFarmIds]
   );
 
   const scopedInstallations = useMemo(
-    () => (restrictedFarmId ? installations.filter(i => i.farmId === restrictedFarmId) : installations),
-    [installations, restrictedFarmId]
+    () =>
+      allowedFarmIds !== null
+        ? installations.filter((i) => allowedFarmIds.includes(i.farmId))
+        : installations,
+    [installations, allowedFarmIds]
   );
 
   const scopedRemovals = useMemo(
-    () => (restrictedFarmId ? removals.filter(r => r.farmId === restrictedFarmId) : removals),
-    [removals, restrictedFarmId]
+    () =>
+      allowedFarmIds !== null
+        ? removals.filter((r) => allowedFarmIds.includes(r.farmId))
+        : removals,
+    [removals, allowedFarmIds]
   );
 
   const scopedSerroplastRecords = useMemo(
-    () => (restrictedFarmCode ? serroplastRecords.filter(r => r.sigla === restrictedFarmCode) : serroplastRecords),
-    [serroplastRecords, restrictedFarmCode]
+    () =>
+      allowedFarmCodes !== null
+        ? serroplastRecords.filter((r) => allowedFarmCodes.has(r.sigla))
+        : serroplastRecords,
+    [serroplastRecords, allowedFarmCodes]
   );
 
   const scopedActivities = useMemo(
-    () => (restrictedFarmId ? activities.filter(a => a.farmId === restrictedFarmId) : activities),
-    [activities, restrictedFarmId]
+    () =>
+      allowedFarmIds !== null
+        ? activities.filter((a) => allowedFarmIds.includes(a.farmId))
+        : activities,
+    [activities, allowedFarmIds]
   );
 
   const scopedPlasticulturePlanActivities = useMemo(
-    () => (restrictedFarmId ? plasticulturePlanActivities.filter(a => a.farmId === restrictedFarmId) : plasticulturePlanActivities),
-    [plasticulturePlanActivities, restrictedFarmId]
+    () =>
+      allowedFarmIds !== null
+        ? plasticulturePlanActivities.filter((a) => allowedFarmIds.includes(a.farmId))
+        : plasticulturePlanActivities,
+    [plasticulturePlanActivities, allowedFarmIds]
   );
 
   const scopedPlasticultureCatalogItems = useMemo(
     () =>
-      restrictedFarmId
-        ? plasticultureCatalogItems.filter(item => item.farmIds.includes(restrictedFarmId))
+      allowedFarmIds !== null
+        ? plasticultureCatalogItems.filter((item) =>
+            item.farmIds.some((fid) => allowedFarmIds.includes(fid))
+          )
         : plasticultureCatalogItems,
-    [plasticultureCatalogItems, restrictedFarmId]
+    [plasticultureCatalogItems, allowedFarmIds]
   );
 
   // COMPUTED KPIS
   const kpis = useMemo(() => {
-    const filteredParcels = scopedParcels.filter(p => {
+    const filteredParcels = scopedParcels.filter((p) => {
       if (filters.farmId !== 'all' && p.farmId !== filters.farmId) return false;
       if (filters.sector !== 'all' && p.sector !== filters.sector) return false;
       if (filters.supervisor !== 'all' && p.supervisor !== filters.supervisor) return false;
@@ -1262,82 +2090,92 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const totalHectares = filteredParcels.reduce((sum, p) => sum + p.hectares, 0);
     const coveredHectares = filteredParcels
-      .filter(p => p.situation === 'Coberta')
+      .filter((p) => p.situation === 'Coberta')
       .reduce((sum, p) => sum + p.hectares, 0);
 
     const uncoveredHectares = filteredParcels
-      .filter(p => p.situation === 'Descoberta')
+      .filter((p) => p.situation === 'Descoberta')
       .reduce((sum, p) => sum + p.hectares, 0);
 
     const toConfirmHectares = filteredParcels
-      .filter(p => p.situation === 'A Confirmar' || p.situation === 'Em Substituição')
+      .filter((p) => p.situation === 'A Confirmar' || p.situation === 'Em Substituição')
       .reduce((sum, p) => sum + p.hectares, 0);
 
-    const coverageRatePercentage = totalHectares > 0
-      ? Math.round((coveredHectares / totalHectares) * 100)
-      : 0;
+    const coverageRatePercentage =
+      totalHectares > 0 ? Math.round((coveredHectares / totalHectares) * 100) : 0;
 
     const totalParcelsCount = filteredParcels.length;
-    const coveredParcelsCount = filteredParcels.filter(p => p.situation === 'Coberta').length;
-    const uncoveredParcelsCount = filteredParcels.filter(p => p.situation === 'Descoberta').length;
-    const toConfirmParcelsCount = filteredParcels.filter(p => p.situation === 'A Confirmar' || p.situation === 'Em Substituição').length;
-    const duplicateParcelsCount = filteredParcels.filter(p => p.hasDuplicateFlag).length;
+    const coveredParcelsCount = filteredParcels.filter((p) => p.situation === 'Coberta').length;
+    const uncoveredParcelsCount = filteredParcels.filter(
+      (p) => p.situation === 'Descoberta'
+    ).length;
+    const toConfirmParcelsCount = filteredParcels.filter(
+      (p) => p.situation === 'A Confirmar' || p.situation === 'Em Substituição'
+    ).length;
+    const duplicateParcelsCount = filteredParcels.filter((p) => p.hasDuplicateFlag).length;
 
-    const filteredStock = scopedStock.filter(item => {
+    const filteredStock = scopedStock.filter((item) => {
       if (filters.farmId !== 'all' && item.farmId !== filters.farmId) return false;
       if (filters.plasticId !== 'all' && item.plasticId !== filters.plasticId) return false;
       if (filters.condition !== 'ALL' && item.condition !== filters.condition) return false;
       return true;
     });
 
-    const filteredMovements = scopedMovements.filter(mov => {
+    const filteredMovements = scopedMovements.filter((mov) => {
       if (filters.farmId !== 'all' && mov.farmId !== filters.farmId) return false;
       if (filters.plasticId !== 'all' && mov.plasticId !== filters.plasticId) return false;
       return true;
     });
 
-    const filteredInstallations = scopedInstallations.filter(inst => {
+    const filteredInstallations = scopedInstallations.filter((inst) => {
       if (filters.farmId !== 'all' && inst.farmId !== filters.farmId) return false;
       if (filters.plasticId !== 'all' && inst.plasticId !== filters.plasticId) return false;
       return true;
     });
 
-    const filteredRemovals = scopedRemovals.filter(rem => {
+    const filteredRemovals = scopedRemovals.filter((rem) => {
       if (filters.farmId !== 'all' && rem.farmId !== filters.farmId) return false;
       if (filters.plasticId !== 'all' && rem.plasticId !== filters.plasticId) return false;
       return true;
     });
 
     const totalMetersPurchased = filteredMovements
-      .filter(m => m.type === 'ENTRADA')
+      .filter((m) => m.type === 'ENTRADA')
       .reduce((acc, m) => acc + m.meters, 0);
 
     const totalMetersInStockNew = filteredStock
-      .filter(s => s.condition === 'NOVO')
+      .filter((s) => s.condition === 'NOVO')
       .reduce((acc, s) => acc + s.metersAvailable, 0);
 
     const totalMetersInStockReused = filteredStock
-      .filter(s => s.condition === 'REUTILIZADO')
+      .filter((s) => s.condition === 'REUTILIZADO')
       .reduce((acc, s) => acc + s.metersAvailable, 0);
 
     const totalMetersInStock = totalMetersInStockNew + totalMetersInStockReused;
 
-    const totalMetersInstalledActive = filteredInstallations
-      .reduce((acc, i) => acc + (i.status === 'CONCLUIDO_RETIRADO' ? 0 : i.metersActiveRemaining), 0);
+    const totalMetersInstalledActive = filteredInstallations.reduce(
+      (acc, i) => acc + (i.status === 'CONCLUIDO_RETIRADO' ? 0 : i.metersActiveRemaining),
+      0
+    );
 
     const totalMetersRemoved = filteredRemovals.reduce((acc, r) => acc + r.totalMetersRemoved, 0);
     const totalMetersReused = filteredRemovals.reduce((acc, r) => acc + r.reusableMeters, 0);
     const totalMetersDiscarded = filteredRemovals.reduce((acc, r) => acc + r.discardedMeters, 0);
     const totalSavedFromReuse = filteredRemovals.reduce((acc, r) => acc + (r.reusableValue || 0), 0);
-    const totalLossFromDiscard = filteredRemovals.reduce((acc, r) => acc + (r.discardedValue || 0), 0);
+    const totalLossFromDiscard = filteredRemovals.reduce(
+      (acc, r) => acc + (r.discardedValue || 0),
+      0
+    );
 
-    const reuseRatePercentage = totalMetersRemoved > 0 ? Math.round((totalMetersReused / totalMetersRemoved) * 100) : 0;
-    const lossRatePercentage = totalMetersRemoved > 0 ? Math.round((totalMetersDiscarded / totalMetersRemoved) * 100) : 0;
+    const reuseRatePercentage =
+      totalMetersRemoved > 0 ? Math.round((totalMetersReused / totalMetersRemoved) * 100) : 0;
+    const lossRatePercentage =
+      totalMetersRemoved > 0 ? Math.round((totalMetersDiscarded / totalMetersRemoved) * 100) : 0;
 
     const lowStockItems: { stock: StockItem; plastic: PlasticMaterial; farm: Farm }[] = [];
-    scopedStock.forEach(item => {
-      const plastic = plastics.find(p => p.id === item.plasticId);
-      const farm = scopedFarms.find(f => f.id === item.farmId);
+    scopedStock.forEach((item) => {
+      const plastic = plastics.find((p) => p.id === item.plasticId);
+      const farm = scopedFarms.find((f) => f.id === item.farmId);
       if (plastic && farm && item.metersAvailable <= (plastic.minStockAlertMeters || 1000)) {
         lowStockItems.push({ stock: item, plastic, farm });
       }
@@ -1367,12 +2205,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       totalSavedFromReuse,
       totalLossFromDiscard,
       lowStockAlertsCount: lowStockItems.length,
-      lowStockItems
+      lowStockItems,
     };
-  }, [scopedParcels, scopedStock, scopedMovements, scopedInstallations, scopedRemovals, plastics, scopedFarms, filters]);
+  }, [
+    scopedParcels,
+    scopedStock,
+    scopedMovements,
+    scopedInstallations,
+    scopedRemovals,
+    plastics,
+    scopedFarms,
+    filters,
+  ]);
 
   const farmAreaSummary = useMemo(
-    () => computeFarmAreaSummary(scopedFarms, scopedParcels, scopedSerroplastRecords, coveredHectareValue),
+    () =>
+      computeFarmAreaSummary(
+        scopedFarms,
+        scopedParcels,
+        scopedSerroplastRecords,
+        coveredHectareValue
+      ),
     [scopedFarms, scopedParcels, scopedSerroplastRecords, coveredHectareValue]
   );
 
@@ -1394,6 +2247,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         activityTypes,
         plasticulturePlanActivities: scopedPlasticulturePlanActivities,
         plasticultureCatalogItems: scopedPlasticultureCatalogItems,
+        firebaseUser,
+        isFirebaseAdmin,
+        firebaseSyncStatus,
+        firebaseSyncError,
+        connectFirebaseCloud,
+        disconnectFirebaseCloud,
+        syncNowToFirebase,
         isAuthenticated,
         isAuthLoading,
         needsAdminBootstrap,
@@ -1406,6 +2266,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAdmin,
         isFarmRestricted,
         restrictedFarmId,
+        allowedFarmIds,
         hasPermission,
         canPerform,
         loginWithAccessLink,
@@ -1457,7 +2318,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         kpis,
         coveredHectareValue,
         updateCoveredHectareValue,
-        farmAreaSummary
+        farmAreaSummary,
       }}
     >
       {children}

@@ -36,8 +36,20 @@ export const SerroplastHistoryView: React.FC = () => {
     toggleSerroplastStatus, 
     importSerroplastBatch,
     showToast,
+    hasPermission,
     currentUser
   } = useApp();
+
+  const canCreateSerroplast =
+    hasPermission('access_covered_areas') &&
+    (hasPermission('confirm_covered_areas') || hasPermission('create_records'));
+  const canEditSerroplast =
+    hasPermission('access_covered_areas') &&
+    (hasPermission('confirm_covered_areas') || hasPermission('edit_records'));
+  const canReimportSerroplast =
+    hasPermission('import_official_data') ||
+    (hasPermission('access_covered_areas') && hasPermission('create_records'));
+  const canExport = hasPermission('export_reports');
 
   // Estados dos filtros
   const [searchTerm, setSearchTerm] = useState('');
@@ -510,44 +522,52 @@ export const SerroplastHistoryView: React.FC = () => {
       <FarmAreaSummaryTable compact />
 
       {/* Barra de Ações & Botões de Controle */}
-      <div className="bg-white rounded-2xl p-4 border border-[#F0E4EB] shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={handleOpenCreateModal}
-            className="flex items-center gap-2 px-4 py-2.5 bg-[#8E1057] hover:bg-[#750D48] text-white text-xs font-bold rounded-xl transition shadow-xs"
-          >
-            <Plus className="w-4 h-4" />
-            Novo Registro Serroplast
-          </button>
+      {(canCreateSerroplast || canReimportSerroplast || canExport) && (
+        <div className="bg-white rounded-2xl p-4 border border-[#F0E4EB] shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            {canCreateSerroplast && (
+              <button
+                onClick={handleOpenCreateModal}
+                className="flex items-center gap-2 px-4 py-2.5 bg-[#8E1057] hover:bg-[#750D48] text-white text-xs font-bold rounded-xl transition shadow-xs"
+              >
+                <Plus className="w-4 h-4" />
+                Novo Registro Serroplast
+              </button>
+            )}
 
-          <button
-            onClick={() => setIsReimportModalOpen(true)}
-            className="flex items-center gap-2 px-3.5 py-2.5 bg-[#FAF6F8] hover:bg-[#F0E4EB] text-[#8E1057] border border-[#D65F95]/40 text-xs font-bold rounded-xl transition shadow-xs"
-            title="Sincronizar base original sem duplicar registros"
-          >
-            <RefreshCw className="w-4 h-4 text-[#8E1057]" />
-            Sincronizar / Reimportar 77 Registros
-          </button>
+            {canReimportSerroplast && (
+              <button
+                onClick={() => setIsReimportModalOpen(true)}
+                className="flex items-center gap-2 px-3.5 py-2.5 bg-[#FAF6F8] hover:bg-[#F0E4EB] text-[#8E1057] border border-[#D65F95]/40 text-xs font-bold rounded-xl transition shadow-xs"
+                title="Sincronizar base original sem duplicar registros"
+              >
+                <RefreshCw className="w-4 h-4 text-[#8E1057]" />
+                Sincronizar / Reimportar 77 Registros
+              </button>
+            )}
+          </div>
+
+          {canExport && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleExportCSV}
+                className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#FAF6F8] text-[#1E120D] border border-[#F0E4EB] text-xs font-semibold rounded-xl transition shadow-xs"
+              >
+                <Download className="w-4 h-4 text-[#8E1057]" />
+                Exportar CSV
+              </button>
+
+              <button
+                onClick={() => window.print()}
+                className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#FAF6F8] text-[#1E120D] border border-[#F0E4EB] text-xs font-semibold rounded-xl transition shadow-xs no-print"
+              >
+                <Printer className="w-4 h-4 text-[#8E1057]" />
+                Imprimir
+              </button>
+            </div>
+          )}
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleExportCSV}
-            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#FAF6F8] text-[#1E120D] border border-[#F0E4EB] text-xs font-semibold rounded-xl transition shadow-xs"
-          >
-            <Download className="w-4 h-4 text-[#8E1057]" />
-            Exportar CSV
-          </button>
-
-          <button
-            onClick={() => window.print()}
-            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#FAF6F8] text-[#1E120D] border border-[#F0E4EB] text-xs font-semibold rounded-xl transition shadow-xs no-print"
-          >
-            <Printer className="w-4 h-4 text-[#8E1057]" />
-            Imprimir
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Filtros Completos (Fazenda, Setor, Parcela, Supervisor, Variedade, Status, Busca) */}
       <div className="bg-white rounded-2xl p-4 border border-[#F0E4EB] shadow-xs space-y-3">
@@ -863,25 +883,29 @@ export const SerroplastHistoryView: React.FC = () => {
                       {/* Ações */}
                       <td className="py-3 px-3 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => handleOpenEditModal(record)}
-                            className="p-1.5 text-stone-600 hover:text-[#8E1057] hover:bg-[#FAF6F8] rounded-lg transition"
-                            title="Editar registro"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
+                          {canEditSerroplast && (
+                            <>
+                              <button
+                                onClick={() => handleOpenEditModal(record)}
+                                className="p-1.5 text-stone-600 hover:text-[#8E1057] hover:bg-[#FAF6F8] rounded-lg transition"
+                                title="Editar registro"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
 
-                          <button
-                            onClick={() => handleOpenInactivate(record)}
-                            className={`p-1.5 rounded-lg transition ${
-                              record.ativo 
-                                ? 'text-amber-600 hover:text-amber-800 hover:bg-amber-50' 
-                                : 'text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50'
-                            }`}
-                            title={record.ativo ? 'Inativar registro sem perder histórico' : 'Reativar registro'}
-                          >
-                            <PowerOff className="w-4 h-4" />
-                          </button>
+                              <button
+                                onClick={() => handleOpenInactivate(record)}
+                                className={`p-1.5 rounded-lg transition ${
+                                  record.ativo 
+                                    ? 'text-amber-600 hover:text-amber-800 hover:bg-amber-50' 
+                                    : 'text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50'
+                                }`}
+                                title={record.ativo ? 'Inativar registro sem perder histórico' : 'Reativar registro'}
+                              >
+                                <PowerOff className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
 
                           <button
                             onClick={() => setViewDetailRecord(record)}

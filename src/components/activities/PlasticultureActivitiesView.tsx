@@ -150,10 +150,13 @@ export const PlasticultureActivitiesView: React.FC<PlasticultureActivitiesViewPr
     showToast
   } = useApp();
 
-  const canCreate = hasPermission('create_records');
-  const canEdit = hasPermission('edit_records');
-  const canDelete = hasPermission('delete_records');
+  const canManageActivities = hasPermission('manage_plasticulture_activities');
+  const canCreate = canManageActivities && hasPermission('create_records');
+  const canEdit = canManageActivities && hasPermission('edit_records');
+  const canQuickChangeStatus = canManageActivities;
+  const canDelete = canManageActivities && hasPermission('delete_records');
   const canAccessCatalogs = hasPermission('access_catalogs');
+  const canExport = hasPermission('export_reports');
 
   // Sub-visão: Atividades de Plasticultura vs Planilha Original (Somente Leitura)
   const [subView, setSubView] = useState<'activities' | 'spreadsheet'>('activities');
@@ -893,14 +896,16 @@ export const PlasticultureActivitiesView: React.FC<PlasticultureActivitiesViewPr
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#FAF6F8] hover:bg-[#F0E4EB] text-[#1E120D] border border-[#F0E4EB] rounded-xl text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-[#8E1057]" />
-            <span>Exportar CSV</span>
-          </button>
+          {canExport && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#FAF6F8] hover:bg-[#F0E4EB] text-[#1E120D] border border-[#F0E4EB] rounded-xl text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-[#8E1057]" />
+              <span>Exportar CSV</span>
+            </button>
+          )}
 
           {canCreate && (
             <button
@@ -1230,7 +1235,7 @@ export const PlasticultureActivitiesView: React.FC<PlasticultureActivitiesViewPr
                         <td className="py-3 px-3 align-top">
                           <select
                             value={act.status}
-                            disabled={!canEdit}
+                            disabled={!canQuickChangeStatus}
                             onChange={e =>
                               updatePlasticulturePlanActivityStatus(
                                 act.id,
@@ -1238,7 +1243,7 @@ export const PlasticultureActivitiesView: React.FC<PlasticultureActivitiesViewPr
                               )
                             }
                             aria-label={`Alterar status da atividade ${act.parcelCode}`}
-                            className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed ${canEdit ? 'cursor-pointer' : ''} ${
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed ${canQuickChangeStatus ? 'cursor-pointer' : ''} ${
                               act.status === 'Finalizada'
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                 : act.status === 'Em andamento'

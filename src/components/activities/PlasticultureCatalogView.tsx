@@ -97,9 +97,11 @@ export const PlasticultureCatalogView: React.FC<PlasticultureCatalogViewProps> =
     showToast
   } = useApp();
 
-  const canCreate = hasPermission('create_records') && hasPermission('access_catalogs');
-  const canEdit = hasPermission('edit_records') && hasPermission('access_catalogs');
-  const canDelete = hasPermission('delete_records') && hasPermission('access_catalogs');
+  const canManageCatalog = hasPermission('manage_catalogs');
+  const canCreate = canManageCatalog || (hasPermission('create_records') && hasPermission('access_catalogs'));
+  const canEdit = canManageCatalog || (hasPermission('edit_records') && hasPermission('access_catalogs'));
+  const canDelete =
+    (canManageCatalog || hasPermission('access_catalogs')) && hasPermission('delete_records');
 
   const [activeCategory, setActiveCategory] = useState<PlasticultureCatalogCategory>('SUPERVISOR');
   const [searchTerm, setSearchTerm] = useState('');

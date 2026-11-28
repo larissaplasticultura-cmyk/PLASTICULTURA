@@ -28,6 +28,7 @@ export const InstallationView: React.FC<InstallationViewProps> = ({ onNavigateTo
     installations, 
     registerInstallation, 
     canPerform, 
+    hasPermission,
     currentUser,
     filters 
   } = useApp();
@@ -63,6 +64,7 @@ export const InstallationView: React.FC<InstallationViewProps> = ({ onNavigateTo
   const currentPlastic = plastics.find(p => p.id === currentStockItem?.plasticId);
 
   const canInstall = canPerform('INSTALLATION');
+  const canViewFinancial = hasPermission('view_financial_values');
 
   const availableStockMeters = currentStockItem?.metersAvailable || 0;
   const isInsufficientStock = metersToInstall > availableStockMeters;
@@ -228,7 +230,7 @@ export const InstallationView: React.FC<InstallationViewProps> = ({ onNavigateTo
                     const pl = plastics.find(p => p.id === item.plasticId);
                     return (
                       <option key={item.id} value={item.id}>
-                        {pl?.name} | Lote: {item.batchNumber} ({item.condition}) - Saldo: {item.metersAvailable.toLocaleString('pt-BR')}m - R$ {item.costPerMeter}/m
+                        {pl?.name} | Lote: {item.batchNumber} ({item.condition}) - Saldo: {item.metersAvailable.toLocaleString('pt-BR')}m{canViewFinancial ? ` - R$ ${item.costPerMeter}/m` : ''}
                       </option>
                     );
                   })}
@@ -305,17 +307,20 @@ export const InstallationView: React.FC<InstallationViewProps> = ({ onNavigateTo
             </div>
 
             {/* Botão de Registro */}
-            <div className="pt-3 border-t border-stone-100 flex items-center justify-between">
+            <div className="pt-3 border-t border-stone-100 flex items-center justify-between gap-2 flex-wrap">
               <div className="text-xs text-stone-600">
                 Operador: <strong className="text-stone-800">{currentUser.name}</strong> ({currentUser.role})
+                {!canInstall && (
+                  <span className="ml-2 text-amber-700 font-semibold">(Somente leitura — sem permissão de instalação)</span>
+                )}
               </div>
 
               <button
                 type="submit"
-                disabled={isSubmitting || isInsufficientStock || farmStockItems.length === 0}
+                disabled={!canInstall || isSubmitting || isInsufficientStock || farmStockItems.length === 0}
                 className={`
                   flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-xs transition shadow-xs
-                  ${isInsufficientStock || farmStockItems.length === 0
+                  ${!canInstall || isInsufficientStock || farmStockItems.length === 0
                     ? 'bg-stone-300 text-stone-500 cursor-not-allowed'
                     : 'bg-[#8E1057] hover:bg-[#750D48] text-white'}
                 `}

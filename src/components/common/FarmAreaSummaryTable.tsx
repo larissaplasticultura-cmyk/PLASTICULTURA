@@ -45,7 +45,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
     serroplastRecords,
     confirmParcelSituation,
     saveSerroplastRecord,
-    canPerform
+    hasPermission
   } = useApp();
 
   const [modalSelection, setModalSelection] = useState<ModalSelection | null>(null);
@@ -68,8 +68,9 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
     }
   }, [coveredHectareValue, isEditingRate]);
 
-  const canEdit = canPerform('EDIT_MASTER') || canPerform('INSTALLATION');
-  const canEditRate = canPerform('EDIT_MASTER');
+  const canViewFinancial = hasPermission('view_financial_values');
+  const canEdit = hasPermission('confirm_covered_areas');
+  const canEditRate = hasPermission('confirm_covered_areas') && canViewFinancial;
 
   const handleSaveRate = () => {
     const parsed = parseBrlInput(rateInput);
@@ -305,6 +306,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
       </div>
 
       {/* Barra de Valor por Hectare Coberto (Plasticultura) */}
+      {canViewFinancial && (
       <div className="px-4 sm:px-5 py-3 bg-[#FAF6F8]/80 border-b border-[#F0E4EB] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-start sm:items-center gap-2.5">
           <div className="p-2 rounded-xl bg-white border border-[#D65F95]/40 text-[#8E1057] shrink-0">
@@ -406,6 +408,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
           )}
         </div>
       </div>
+      )}
 
       {/* Tabela Principal */}
       <div className="overflow-x-auto">
@@ -424,12 +427,14 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
                   <span>Área com Plasticultura (ha)</span>
                 </div>
               </th>
+              {canViewFinancial && (
               <th className="py-3.5 px-4 sm:px-5 text-right">
                 <div className="inline-flex items-center justify-end gap-1.5 text-[#8E1057]">
                   <CircleDollarSign className="w-4 h-4" />
                   <span>Valor Plasticultura (R$)</span>
                 </div>
               </th>
+              )}
               <th className="py-3.5 px-4 sm:px-5 text-right">
                 <div className="inline-flex items-center justify-end gap-1.5 text-[#1E120D]">
                   <Warehouse className="w-4 h-4 text-[#8E1057]" />
@@ -459,6 +464,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
                     {renderCategoryCell(row.plasticultura, label, row.sigla, 'plasticultura')}
                   </td>
 
+                  {canViewFinancial && (
                   <td className="py-3.5 px-4 sm:px-5 text-right">
                     {row.plasticultura.hasConfirmedData ? (
                       <div className="flex flex-col items-end gap-0.5">
@@ -479,6 +485,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
                       </span>
                     )}
                   </td>
+                  )}
 
                   <td className="py-3.5 px-4 sm:px-5 text-right">
                     {renderCategoryCell(row.estrutura, label, row.sigla, 'estrutura')}
@@ -505,6 +512,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
                   true
                 )}
               </td>
+              {canViewFinancial && (
               <td className="py-4 px-4 sm:px-5 text-right">
                 {farmAreaSummary.totalGeral.plasticultura.hasConfirmedData ? (
                   <div className="flex flex-col items-end gap-0.5">
@@ -525,6 +533,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
                   </span>
                 )}
               </td>
+              )}
               <td className="py-4 px-4 sm:px-5 text-right">
                 {renderCategoryCell(
                   farmAreaSummary.totalGeral.estrutura,
@@ -540,6 +549,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
       </div>
 
       {/* Nota de transparência metodológica */}
+      {canViewFinancial && (
       <div className="px-4 sm:px-5 py-2.5 bg-[#FAF6F8] border-t border-[#F0E4EB] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#1E120D]/70">
         <span className="flex items-center gap-1.5">
           <Info className="w-3.5 h-3.5 text-[#8E1057] shrink-0" />
@@ -551,6 +561,7 @@ export const FarmAreaSummaryTable: React.FC<FarmAreaSummaryTableProps> = ({ comp
           Atualização automática em tempo real
         </span>
       </div>
+      )}
 
       {/* MODAL DE CONSULTA DAS PARCELAS QUE COMPÕEM O TOTAL */}
       {modalSelection && activeSummary && (

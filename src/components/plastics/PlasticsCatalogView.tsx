@@ -28,14 +28,16 @@ const CATEGORIES: PlasticCategory[] = [
 ];
 
 export const PlasticsCatalogView: React.FC = () => {
-  const { plastics, stock, installations, savePlastic, canPerform } = useApp();
+  const { plastics, stock, installations, savePlastic, canPerform, hasPermission } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPlastic, setEditingPlastic] = useState<PlasticMaterial | null>(null);
 
+  const canCreate = canPerform('CREATE_MASTER');
   const canEdit = canPerform('EDIT_MASTER');
+  const canViewFinancial = hasPermission('view_financial_values');
 
   const filteredPlastics = plastics.filter(p => {
     const matchesSearch = 
@@ -93,7 +95,7 @@ export const PlasticsCatalogView: React.FC = () => {
           </p>
         </div>
 
-        {canEdit && (
+        {canCreate && (
           <button
             onClick={() => {
               setEditingPlastic(null);
@@ -226,16 +228,20 @@ export const PlasticsCatalogView: React.FC = () => {
                     <span>Cor / Acabamento:</span>
                     <strong className="text-[#1E120D]">{plastic.color}</strong>
                   </div>
-                  <div className="flex items-center justify-between text-[#1E120D]/70">
-                    <span>Valor por Metro:</span>
-                    <strong className="text-[#8E1057] font-extrabold text-sm">
-                      R$ {plastic.pricePerMeter.toFixed(2)} /m
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between text-[#1E120D]/60 text-[11px]">
-                    <span>Custo estimado por rolo:</span>
-                    <span>R$ {rollPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
-                  </div>
+                  {canViewFinancial && (
+                    <>
+                      <div className="flex items-center justify-between text-[#1E120D]/70">
+                        <span>Valor por Metro:</span>
+                        <strong className="text-[#8E1057] font-extrabold text-sm">
+                          R$ {plastic.pricePerMeter.toFixed(2)} /m
+                        </strong>
+                      </div>
+                      <div className="flex items-center justify-between text-[#1E120D]/60 text-[11px]">
+                        <span>Custo estimado por rolo:</span>
+                        <span>R$ {rollPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -375,18 +381,22 @@ export const PlasticsCatalogView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-stone-700 mb-1">Valor por Metro (R$) *</label>
-                  <input
-                    name="pricePerMeter"
-                    type="number"
-                    step="0.01"
-                    defaultValue={editingPlastic?.pricePerMeter || 4.80}
-                    required
-                    className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2.5 text-[#8E1057] font-extrabold focus:ring-1 focus:ring-[#8E1057] focus:outline-none"
-                  />
-                </div>
+              <div className={`grid ${canViewFinancial ? 'grid-cols-3' : 'grid-cols-2'} gap-3`}>
+                {canViewFinancial ? (
+                  <div>
+                    <label className="block font-semibold text-stone-700 mb-1">Valor por Metro (R$) *</label>
+                    <input
+                      name="pricePerMeter"
+                      type="number"
+                      step="0.01"
+                      defaultValue={editingPlastic?.pricePerMeter || 4.80}
+                      required
+                      className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2.5 text-[#8E1057] font-extrabold focus:ring-1 focus:ring-[#8E1057] focus:outline-none"
+                    />
+                  </div>
+                ) : (
+                  <input type="hidden" name="pricePerMeter" value={editingPlastic?.pricePerMeter || 4.80} />
+                )}
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Data Aquisição *</label>
                   <input

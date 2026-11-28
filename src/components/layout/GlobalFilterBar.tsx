@@ -12,7 +12,9 @@ export const GlobalFilterBar: React.FC = () => {
     setFilters, 
     resetFilters,
     kpis,
-    isFarmRestricted
+    isFarmRestricted,
+    restrictedFarmId,
+    allowedFarmIds
   } = useApp();
 
   // Dynamic sectors for the selected farm
@@ -25,8 +27,10 @@ export const GlobalFilterBar: React.FC = () => {
   const uniqueSupervisors = Array.from(new Set(relevantParcels.map(p => p.supervisor).filter(Boolean))).sort();
   const uniqueVarieties = Array.from(new Set(relevantParcels.map(p => p.variety).filter(Boolean))).sort();
 
+  const isSingleFarmLocked = Boolean(restrictedFarmId);
+
   const hasActiveFilters = 
-    (!isFarmRestricted && filters.farmId !== 'all') || 
+    (!isSingleFarmLocked && filters.farmId !== 'all') || 
     filters.sector !== 'all' || 
     filters.supervisor !== 'all' || 
     filters.variety !== 'all' || 
@@ -82,11 +86,11 @@ export const GlobalFilterBar: React.FC = () => {
         {/* 1. Fazenda */}
         <div>
           <label className="block text-[11px] font-semibold text-[#1E120D]/80 mb-1">
-            Fazenda {isFarmRestricted && <span className="text-[#8E1057]">(Vinculada)</span>}
+            Fazenda {isFarmRestricted && <span className="text-[#8E1057]">({isSingleFarmLocked ? 'Vinculada' : `${farms.length} Liberadas`})</span>}
           </label>
           <select
             value={filters.farmId}
-            disabled={isFarmRestricted}
+            disabled={isSingleFarmLocked}
             onChange={(e) => {
               const farmId = e.target.value;
               setFilters(prev => ({
@@ -99,7 +103,11 @@ export const GlobalFilterBar: React.FC = () => {
             }}
             className="w-full bg-[#FAF6F8] border border-[#F0E4EB] rounded-lg px-2.5 py-1.5 text-[#1E120D] focus:outline-none focus:ring-1 focus:ring-[#8E1057] font-medium disabled:opacity-80 disabled:cursor-not-allowed"
           >
-            {!isFarmRestricted && <option value="all">Todas as 4 Fazendas</option>}
+            {!isSingleFarmLocked && (
+              <option value="all">
+                {allowedFarmIds ? `Todas as Liberadas (${farms.length})` : 'Todas as 4 Fazendas'}
+              </option>
+            )}
             {farms.map(farm => (
               <option key={farm.id} value={farm.id}>
                 {farm.name} ({farm.code})

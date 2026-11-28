@@ -4,13 +4,23 @@ export type UserStatus = 'Ativo' | 'Inativo';
 
 export type UserPermissionKey =
   | 'view_info'
+  | 'view_financial_values'
   | 'create_records'
   | 'edit_records'
   | 'delete_records'
-  | 'access_reports'
-  | 'access_plasticulture_activities'
+  | 'manage_stock'
+  | 'manage_installations'
+  | 'manage_removals'
   | 'access_covered_areas'
+  | 'confirm_covered_areas'
+  | 'import_official_data'
+  | 'access_plasticulture_activities'
+  | 'manage_plasticulture_activities'
   | 'access_catalogs'
+  | 'manage_catalogs'
+  | 'access_reports'
+  | 'export_reports'
+  | 'access_audit_logs'
   | 'access_user_management';
 
 export type UserPermissions = Record<UserPermissionKey, boolean>;
@@ -23,7 +33,9 @@ export interface UserProfile {
   role: UserRole;
   jobTitle?: string;
   farmAssigned?: string;
-  farmScope: 'ALL' | string; // 'ALL' ou ID da fazenda específica
+  farmScope: 'ALL' | 'CUSTOM' | string; // 'ALL', 'CUSTOM' (múltiplas), ou ID de fazenda única
+  allowedFarmIds?: string[]; // Lista explícita das fazendas autorizadas quando não for 'ALL'
+  authorizationNotes?: string; // Observações personalizadas da Administradora sobre o acesso
   status: UserStatus;
   permissions: UserPermissions;
   hasPasswordSet?: boolean;
@@ -40,6 +52,7 @@ export interface UserInviteLink {
   userEmail?: string;
   userRole?: UserRole;
   farmScope?: string;
+  allowedFarmIds?: string[];
   token: string;
   url: string;
   expiresAt?: string | null;

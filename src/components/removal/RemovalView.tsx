@@ -33,9 +33,13 @@ export const RemovalView: React.FC = () => {
     removals, 
     registerRemoval, 
     canPerform, 
+    hasPermission,
     currentUser,
     filters 
   } = useApp();
+
+  const canRemove = canPerform('REMOVAL');
+  const canViewFinancial = hasPermission('view_financial_values');
 
   const [selectedFarmId, setSelectedFarmId] = useState<string>(farms[0]?.id || '');
   const [selectedParcelId, setSelectedParcelId] = useState<string>('');
@@ -359,17 +363,20 @@ export const RemovalView: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-[#F0E4EB] flex items-center justify-between">
+            <div className="pt-3 border-t border-[#F0E4EB] flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs text-[#1E120D]/60">
                 Operador: <strong>{currentUser.name}</strong> ({currentUser.role})
+                {!canRemove && (
+                  <span className="ml-2 text-amber-700 font-semibold">(Somente leitura — sem permissão de retirada)</span>
+                )}
               </span>
 
               <button
                 type="submit"
-                disabled={isSubmitting || !isSumConsistent || totalMetersRemoved <= 0}
+                disabled={!canRemove || isSubmitting || !isSumConsistent || totalMetersRemoved <= 0}
                 className={`
                   flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-xs transition shadow-xs
-                  ${!isSumConsistent || totalMetersRemoved <= 0
+                  ${!canRemove || !isSumConsistent || totalMetersRemoved <= 0
                     ? 'bg-stone-300 text-stone-500 cursor-not-allowed'
                     : 'bg-[#8E1057] hover:bg-[#750D48] text-white'}
                 `}
@@ -403,9 +410,13 @@ export const RemovalView: React.FC = () => {
 
             <div className="space-y-2.5 text-xs">
               <div className="p-3 bg-[#FAF6F8] rounded-xl border border-[#D65F95]/40 space-y-1">
-                <span className="text-[10px] text-[#8E1057] block uppercase font-bold">Valor Economizado com Reuso</span>
+                <span className="text-[10px] text-[#8E1057] block uppercase font-bold">
+                  {canViewFinancial ? 'Valor Economizado com Reuso' : 'Reincorporação com Reuso'}
+                </span>
                 <strong className="text-[#8E1057] text-lg font-black block">
-                  R$ {reusableValueEst.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {canViewFinancial
+                    ? `R$ ${reusableValueEst.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : `${reusableMeters.toLocaleString('pt-BR')} m`}
                 </strong>
                 <p className="text-[11px] text-[#1E120D]/80">
                   {reusableMeters.toLocaleString('pt-BR')}m serão reinseridos no estoque como material reutilizado.
@@ -413,9 +424,13 @@ export const RemovalView: React.FC = () => {
               </div>
 
               <div className="p-3 bg-red-50 rounded-xl border border-red-200 space-y-1">
-                <span className="text-[10px] text-red-700 block uppercase font-bold">Prejuízo com Descarte / Perda</span>
+                <span className="text-[10px] text-red-700 block uppercase font-bold">
+                  {canViewFinancial ? 'Prejuízo com Descarte / Perda' : 'Descarte / Perda de Campo'}
+                </span>
                 <strong className="text-red-900 text-lg font-black block">
-                  R$ {discardedLossEst.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {canViewFinancial
+                    ? `R$ ${discardedLossEst.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : `${discardedMeters.toLocaleString('pt-BR')} m`}
                 </strong>
                 <p className="text-[11px] text-red-800">
                   {discardedMeters.toLocaleString('pt-BR')}m descartados por dano ou fim de vida útil.

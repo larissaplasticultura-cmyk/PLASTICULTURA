@@ -34,6 +34,7 @@ export const FarmsHierarchyView: React.FC = () => {
     confirmParcelSituation,
     addCoverageToParcel,
     canPerform, 
+    hasPermission,
     currentUser,
     filters 
   } = useApp();
@@ -76,7 +77,10 @@ export const FarmsHierarchyView: React.FC = () => {
     new Set(parcels.filter(p => p.farmId === currentFarm?.id).map(p => p.supervisor).filter(Boolean))
   );
 
+  const canCreate = canPerform('CREATE_MASTER');
   const canEdit = canPerform('EDIT_MASTER');
+  const canConfirmAreas = hasPermission('confirm_covered_areas');
+  const canAddCoverage = hasPermission('confirm_covered_areas') || hasPermission('manage_installations');
 
   // Farm Submit
   const handleSaveFarmSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -203,7 +207,7 @@ export const FarmsHierarchyView: React.FC = () => {
           </p>
         </div>
 
-        {canEdit && (
+        {canCreate && (
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
@@ -497,29 +501,35 @@ export const FarmsHierarchyView: React.FC = () => {
                     </div>
 
                     {/* Footer Actions: Confirm Situation and Add Coverage */}
-                    <div className="pt-2 border-t border-[#F0E4EB] flex items-center justify-between gap-2">
-                      <button
-                        onClick={() => {
-                          setConfirmingParcel(parcel);
-                          setIsConfirmModalOpen(true);
-                        }}
-                        className="flex-1 py-1.5 px-2 bg-[#FAF6F8] hover:bg-stone-200 text-[#1E120D] text-[11px] font-bold rounded-lg transition text-center"
-                        title="Confirmar se o plástico está instalado atualmente"
-                      >
-                        Confirmar Situação
-                      </button>
+                    {(canConfirmAreas || canAddCoverage) && (
+                      <div className="pt-2 border-t border-[#F0E4EB] flex items-center justify-between gap-2">
+                        {canConfirmAreas && (
+                          <button
+                            onClick={() => {
+                              setConfirmingParcel(parcel);
+                              setIsConfirmModalOpen(true);
+                            }}
+                            className="flex-1 py-1.5 px-2 bg-[#FAF6F8] hover:bg-stone-200 text-[#1E120D] text-[11px] font-bold rounded-lg transition text-center"
+                            title="Confirmar se o plástico está instalado atualmente"
+                          >
+                            Confirmar Situação
+                          </button>
+                        )}
 
-                      <button
-                        onClick={() => {
-                          setCoverageTargetParcel(parcel);
-                          setIsAddCoverageModalOpen(true);
-                        }}
-                        className="py-1.5 px-2 bg-[#FAF6F8] hover:bg-pink-100/60 text-[#8E1057] border border-[#D65F95]/40 text-[11px] font-bold rounded-lg transition"
-                        title="Adicionar evento de cobertura"
-                      >
-                        + Cobertura
-                      </button>
-                    </div>
+                        {canAddCoverage && (
+                          <button
+                            onClick={() => {
+                              setCoverageTargetParcel(parcel);
+                              setIsAddCoverageModalOpen(true);
+                            }}
+                            className="py-1.5 px-2 bg-[#FAF6F8] hover:bg-pink-100/60 text-[#8E1057] border border-[#D65F95]/40 text-[11px] font-bold rounded-lg transition"
+                            title="Adicionar evento de cobertura"
+                          >
+                            + Cobertura
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

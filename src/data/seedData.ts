@@ -13,6 +13,7 @@ import {
   PlasticultureActivity,
   ActivityTypeItem
 } from '../types';
+import { getDefaultPermissionsForRole } from '../utils/permissions';
 
 export const INITIAL_USERS: UserProfile[] = [
   {
@@ -23,18 +24,9 @@ export const INITIAL_USERS: UserProfile[] = [
     role: 'Administrador',
     jobTitle: 'Administradora Geral de Plasticultura',
     farmScope: 'ALL',
+    allowedFarmIds: [],
     status: 'Ativo',
-    permissions: {
-      view_info: true,
-      create_records: true,
-      edit_records: true,
-      delete_records: true,
-      access_reports: true,
-      access_plasticulture_activities: true,
-      access_covered_areas: true,
-      access_catalogs: true,
-      access_user_management: true
-    },
+    permissions: getDefaultPermissionsForRole('Administrador'),
     avatarUrl: ''
   },
   {
@@ -45,19 +37,10 @@ export const INITIAL_USERS: UserProfile[] = [
     role: 'Gestor',
     jobTitle: 'Gestor Agrícola',
     farmScope: 'farm-lab1',
+    allowedFarmIds: ['farm-lab1'],
     farmAssigned: 'Labrunier I',
     status: 'Ativo',
-    permissions: {
-      view_info: true,
-      create_records: true,
-      edit_records: true,
-      delete_records: false,
-      access_reports: true,
-      access_plasticulture_activities: true,
-      access_covered_areas: true,
-      access_catalogs: true,
-      access_user_management: false
-    },
+    permissions: getDefaultPermissionsForRole('Gestor'),
     avatarUrl: ''
   },
   {
@@ -68,19 +51,10 @@ export const INITIAL_USERS: UserProfile[] = [
     role: 'Operador',
     jobTitle: 'Operador de Campo',
     farmScope: 'farm-br-uvas',
+    allowedFarmIds: ['farm-br-uvas'],
     farmAssigned: 'Brasil Uvas',
     status: 'Ativo',
-    permissions: {
-      view_info: true,
-      create_records: true,
-      edit_records: false,
-      delete_records: false,
-      access_reports: false,
-      access_plasticulture_activities: true,
-      access_covered_areas: true,
-      access_catalogs: false,
-      access_user_management: false
-    },
+    permissions: getDefaultPermissionsForRole('Operador'),
     avatarUrl: ''
   }
 ];

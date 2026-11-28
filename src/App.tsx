@@ -10,6 +10,7 @@ import { Sidebar, ActiveTab } from './components/layout/Sidebar';
 import { GlobalFilterBar } from './components/layout/GlobalFilterBar';
 import { ToastContainer } from './components/common/ToastContainer';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { LoginView } from './components/auth/LoginView';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { FarmsHierarchyView } from './components/farms/FarmsHierarchyView';
@@ -66,14 +67,14 @@ const MainContent: React.FC = () => {
       'plasticulture-catalog': hasPermission('access_catalogs'),
       serroplast: hasPermission('access_covered_areas'),
       farms: hasPermission('access_catalogs'),
-      import: hasPermission('access_catalogs'),
+      import: hasPermission('import_official_data'),
       plastics: hasPermission('access_catalogs'),
-      stock: hasPermission('view_info'),
-      installation: hasPermission('view_info'),
-      removal: hasPermission('view_info'),
+      stock: hasPermission('view_info') || hasPermission('manage_stock'),
+      installation: hasPermission('view_info') || hasPermission('manage_installations'),
+      removal: hasPermission('view_info') || hasPermission('manage_removals'),
       reports: hasPermission('access_reports'),
-      users: isAdmin,
-      audit: hasPermission('view_info'),
+      users: isAdmin && hasPermission('access_user_management'),
+      audit: hasPermission('access_audit_logs'),
     };
     return map;
   }, [hasPermission, isAdmin]);
@@ -358,8 +359,10 @@ const MainContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <MainContent />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <MainContent />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }

@@ -22,7 +22,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
   const { kpis, farms, serroplastRecords, hasPermission } = useApp();
   const canViewCoveredAreas = hasPermission('access_covered_areas');
   const canAccessCatalogs = hasPermission('access_catalogs');
-  const canCreate = hasPermission('create_records');
+  const canViewFinancial = hasPermission('view_financial_values');
+  const canImportOfficial = hasPermission('import_official_data');
+  const canInstall = hasPermission('manage_installations');
 
   const serroplastBreakdown = useMemo(() => {
     const defs = [
@@ -74,7 +76,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {canAccessCatalogs && canCreate && (
+            {canImportOfficial && (
               <button
                 onClick={() => onNavigate('import')}
                 className="flex items-center gap-2 bg-[#D65F95] hover:bg-[#c44f84] text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm shadow-md transition"
@@ -92,7 +94,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                 <span>Confirmar Situações</span>
               </button>
             )}
-            {canCreate && (
+            {canInstall && (
               <button
                 onClick={() => onNavigate('installation')}
                 className="flex items-center gap-2 bg-[#8E1057] hover:bg-[#750D48] text-white font-semibold px-4 py-2.5 rounded-xl text-xs sm:text-sm border border-[#D65F95]/40 shadow-xs transition"
@@ -239,7 +241,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
           <div className="text-lg sm:text-xl font-black text-[#8E1057]">
             {kpis.reuseRatePercentage}% <span className="text-xs font-normal text-[#1E120D]/60">({kpis.totalMetersReused.toLocaleString('pt-BR')} m)</span>
           </div>
-          <span className="text-[10px] text-[#8E1057] font-semibold mt-0.5 block">Economia de R$ {kpis.totalSavedFromReuse.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+          {canViewFinancial ? (
+            <span className="text-[10px] text-[#8E1057] font-semibold mt-0.5 block">Economia de R$ {kpis.totalSavedFromReuse.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+          ) : (
+            <span className="text-[10px] text-[#1E120D]/55 mt-0.5 block">Reaproveitamento em campo</span>
+          )}
         </div>
 
         {/* Perdas / Descarte */}
@@ -250,7 +256,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
           <div className="text-lg sm:text-xl font-black text-rose-700">
             {kpis.lossRatePercentage}% <span className="text-xs font-normal text-[#1E120D]/60">({kpis.totalMetersDiscarded.toLocaleString('pt-BR')} m)</span>
           </div>
-          <span className="text-[10px] text-rose-600 font-semibold mt-0.5 block">Prejuízo de R$ {kpis.totalLossFromDiscard.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+          {canViewFinancial ? (
+            <span className="text-[10px] text-rose-600 font-semibold mt-0.5 block">Prejuízo de R$ {kpis.totalLossFromDiscard.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+          ) : (
+            <span className="text-[10px] text-[#1E120D]/55 mt-0.5 block">Volume descartado</span>
+          )}
         </div>
       </div>
 

@@ -147,14 +147,14 @@ const OFFICIAL_DOCUMENT_BATCH: OfficialImportStagingRow[] = [
 ];
 
 export const OfficialDataImportView: React.FC = () => {
-  const { importOfficialParcels, currentUser, canPerform, showToast } = useApp();
+  const { importOfficialParcels, currentUser, hasPermission, showToast } = useApp();
 
   const [stagingRows, setStagingRows] = useState<OfficialImportStagingRow[]>(OFFICIAL_DOCUMENT_BATCH);
   const [selectedFileName, setSelectedFileName] = useState<string>('PLASTICULTURA - FAZENDAS - OFICIAL DATAS.pdf');
   const [step, setStep] = useState<'upload' | 'conference' | 'completed'>('conference');
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const canImport = canPerform('CREATE_MASTER');
+  const canImport = hasPermission('import_official_data');
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

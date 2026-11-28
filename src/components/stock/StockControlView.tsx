@@ -30,6 +30,7 @@ export const StockControlView: React.FC = () => {
     addStockExit, 
     transferStock, 
     canPerform,
+    hasPermission,
     currentUser,
     filters 
   } = useApp();
@@ -46,6 +47,7 @@ export const StockControlView: React.FC = () => {
   const [selectedStockItem, setSelectedStockItem] = useState<StockItem | null>(null);
 
   const canOperateStock = canPerform('STOCK_OPERATION');
+  const canViewFinancial = hasPermission('view_financial_values');
 
   // Filtered stock list
   const filteredStock = stock.filter(item => {
@@ -278,15 +280,15 @@ export const StockControlView: React.FC = () => {
                   <th className="py-3 px-4">Condição</th>
                   <th className="py-3 px-4 text-right">Saldo em Metros</th>
                   <th className="py-3 px-4 text-right">Rolos Aprox.</th>
-                  <th className="py-3 px-4 text-right">Valor Unitário</th>
-                  <th className="py-3 px-4 text-right">Valor Total</th>
+                  {canViewFinancial && <th className="py-3 px-4 text-right">Valor Unitário</th>}
+                  {canViewFinancial && <th className="py-3 px-4 text-right">Valor Total</th>}
                   {canOperateStock && <th className="py-3 px-4 text-center">Ações</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
                 {filteredStock.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-stone-400">
+                    <td colSpan={6 + (canViewFinancial ? 2 : 0) + (canOperateStock ? 1 : 0)} className="py-8 text-center text-stone-400">
                       Nenhum item de estoque encontrado para os filtros selecionados.
                     </td>
                   </tr>
@@ -343,12 +345,16 @@ export const StockControlView: React.FC = () => {
                         <td className="py-3 px-4 text-right font-medium text-[#1E120D]/70">
                           {rollsApprox} rolos
                         </td>
-                        <td className="py-3 px-4 text-right font-semibold text-[#1E120D]/80">
-                          R$ {item.costPerMeter.toFixed(2)}
-                        </td>
-                        <td className="py-3 px-4 text-right font-black text-[#8E1057]">
-                          R$ {totalItemValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </td>
+                        {canViewFinancial && (
+                          <td className="py-3 px-4 text-right font-semibold text-[#1E120D]/80">
+                            R$ {item.costPerMeter.toFixed(2)}
+                          </td>
+                        )}
+                        {canViewFinancial && (
+                          <td className="py-3 px-4 text-right font-black text-[#8E1057]">
+                            R$ {totalItemValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </td>
+                        )}
 
                         {canOperateStock && (
                           <td className="py-3 px-4 text-center">
@@ -408,7 +414,7 @@ export const StockControlView: React.FC = () => {
                   <th className="py-3 px-4">Material Plástico</th>
                   <th className="py-3 px-4">Lote / Condição</th>
                   <th className="py-3 px-4 text-right">Metros</th>
-                  <th className="py-3 px-4 text-right">Valor Total</th>
+                  {canViewFinancial && <th className="py-3 px-4 text-right">Valor Total</th>}
                   <th className="py-3 px-4">Motivo / Destino</th>
                   <th className="py-3 px-4">Operador</th>
                 </tr>
@@ -448,9 +454,11 @@ export const StockControlView: React.FC = () => {
                       <td className="py-3 px-4 text-right font-black text-stone-900">
                         {mov.meters.toLocaleString('pt-BR')} m
                       </td>
-                      <td className="py-3 px-4 text-right font-semibold text-stone-700">
-                        R$ {mov.totalCost?.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0,00'}
-                      </td>
+                      {canViewFinancial && (
+                        <td className="py-3 px-4 text-right font-semibold text-stone-700">
+                          R$ {mov.totalCost?.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0,00'}
+                        </td>
+                      )}
                       <td className="py-3 px-4 text-stone-600 max-w-xs truncate" title={mov.reason}>
                         {mov.reason}
                       </td>
@@ -508,15 +516,17 @@ export const StockControlView: React.FC = () => {
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => {
-                      setSelectedStockItem(item);
-                      setIsEntryModalOpen(true);
-                    }}
-                    className="w-full py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition"
-                  >
-                    Registrar Compra / Reposição
-                  </button>
+                  {canOperateStock && (
+                    <button
+                      onClick={() => {
+                        setSelectedStockItem(item);
+                        setIsEntryModalOpen(true);
+                      }}
+                      className="w-full py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition"
+                    >
+                      Registrar Compra / Reposição
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -561,7 +571,9 @@ export const StockControlView: React.FC = () => {
                 <label className="block font-semibold text-[#1E120D]/80 mb-1">Material Plástico *</label>
                 <select name="plasticId" defaultValue={selectedStockItem?.plasticId || plastics[0]?.id} required className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2.5">
                   {plastics.map(p => (
-                    <option key={p.id} value={p.id}>{p.name} ({p.thicknessMicrons}µm - R$ {p.pricePerMeter}/m)</option>
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.thicknessMicrons}µm{canViewFinancial ? ` - R$ ${p.pricePerMeter}/m` : ''})
+                    </option>
                   ))}
                 </select>
               </div>
@@ -577,11 +589,15 @@ export const StockControlView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-[#1E120D]/80 mb-1">Custo por Metro (R$) *</label>
-                  <input name="costPerMeter" type="number" step="0.01" defaultValue={plastics[0]?.pricePerMeter || 4.80} required className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2.5 font-bold text-[#8E1057]" />
-                </div>
+              <div className={`grid ${canViewFinancial ? 'grid-cols-2' : 'grid-cols-1'} gap-3`}>
+                {canViewFinancial ? (
+                  <div>
+                    <label className="block font-semibold text-[#1E120D]/80 mb-1">Custo por Metro (R$) *</label>
+                    <input name="costPerMeter" type="number" step="0.01" defaultValue={plastics[0]?.pricePerMeter || 4.80} required className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2.5 font-bold text-[#8E1057]" />
+                  </div>
+                ) : (
+                  <input type="hidden" name="costPerMeter" value={plastics[0]?.pricePerMeter || 4.80} />
+                )}
                 <div>
                   <label className="block font-semibold text-[#1E120D]/80 mb-1">Motivo / Nota Fiscal *</label>
                   <input name="reason" required placeholder="Ex: Compra Safra - NF 5420" className="w-full bg-stone-50 border border-stone-300 rounded-lg p-2.5" />

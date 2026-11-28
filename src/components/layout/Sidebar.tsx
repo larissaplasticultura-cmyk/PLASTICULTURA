@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ElCirueloLogo } from '../common/ElCirueloLogo';
 import { PWAInstallButton } from '../common/PWAInstallButton';
+import { formatFarmScopeSummary } from '../../utils/permissions';
 
 export type ActiveTab = 
   | 'dashboard'
@@ -47,6 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
   const {
     kpis,
     currentUser,
+    allFarms,
     isAdmin,
     hasPermission,
     serroplastRecords,
@@ -119,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
       icon: <Database className="w-5 h-5" />,
       badge: 'Datas Oficial',
       badgeColor: 'bg-[#8E1057] text-white border-[#D65F95]/50',
-      visible: hasPermission('access_catalogs')
+      visible: hasPermission('import_official_data')
     },
     {
       id: 'plastics',
@@ -133,13 +135,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
       icon: <Boxes className="w-5 h-5" />,
       badge: kpis.lowStockAlertsCount > 0 ? `${kpis.lowStockAlertsCount} alerta` : undefined,
       badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
-      visible: hasPermission('view_info')
+      visible: hasPermission('view_info') || hasPermission('manage_stock')
     },
     {
       id: 'installation',
       label: 'Instalação & Trocas',
       icon: <ArrowDownToDot className="w-5 h-5" />,
-      visible: hasPermission('view_info')
+      visible: hasPermission('view_info') || hasPermission('manage_installations')
     },
     {
       id: 'removal',
@@ -147,7 +149,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
       icon: <Recycle className="w-5 h-5" />,
       badge: `${kpis.reuseRatePercentage}% reuso`,
       badgeColor: 'bg-[#FAF6F8] text-[#8E1057] border-[#D65F95]/50',
-      visible: hasPermission('view_info')
+      visible: hasPermission('view_info') || hasPermission('manage_removals')
     },
     {
       id: 'reports',
@@ -161,13 +163,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
       icon: <Users className="w-5 h-5" />,
       badge: managedUsers.length > 0 ? `${managedUsers.length} usr` : undefined,
       badgeColor: 'bg-[#D65F95] text-white border-[#D65F95]',
-      visible: isAdmin
+      visible: isAdmin && hasPermission('access_user_management')
     },
     {
       id: 'audit',
       label: 'Auditoria & Perfis',
       icon: <ShieldAlert className="w-5 h-5" />,
-      visible: hasPermission('view_info')
+      visible: hasPermission('access_audit_logs')
     }
   ];
 
@@ -267,7 +269,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
               <p className="text-xs font-semibold text-white truncate">{currentUser.name}</p>
               <div className="flex items-center gap-1.5 mt-0.5">
                 <span className="text-[11px] text-pink-200 font-medium truncate">
-                  {currentUser.role} · {currentUser.farmScope === 'ALL' ? 'Global' : currentUser.farmAssigned || 'Vinculada'}
+                  {currentUser.role} · {formatFarmScopeSummary(currentUser, allFarms)}
                 </span>
               </div>
             </div>

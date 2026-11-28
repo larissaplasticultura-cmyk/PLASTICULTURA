@@ -5,7 +5,10 @@ import {
   Bell,
   LogOut,
   RotateCcw,
-  UserCheck
+  UserCheck,
+  Cloud,
+  CloudOff,
+  RefreshCw,
 } from 'lucide-react';
 import { ElCirueloLogo } from '../common/ElCirueloLogo';
 import { PWAInstallButton } from '../common/PWAInstallButton';
@@ -16,7 +19,17 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenAlerts }) => {
-  const { currentUser, isAdmin, kpis, resetToDefaults, logout } = useApp();
+  const {
+    currentUser,
+    isAdmin,
+    kpis,
+    resetToDefaults,
+    logout,
+    firebaseUser,
+    firebaseSyncStatus,
+    connectFirebaseCloud,
+    syncNowToFirebase,
+  } = useApp();
 
   return (
     <header className="sticky top-0 z-30 bg-gradient-to-r from-[#4A072E] via-[#5A0A37] to-[#8E1057] text-white border-b border-[#D65F95]/30 shadow-md">
@@ -44,8 +57,50 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenAlerts })
           </div>
         </div>
 
-        {/* Right: PWA Install, Stock alerts, Authenticated User & Logout */}
+        {/* Right: Cloud Sync, PWA Install, Stock alerts, Authenticated User & Logout */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (!firebaseUser) {
+                void connectFirebaseCloud();
+              } else {
+                void syncNowToFirebase();
+              }
+            }}
+            className={`min-h-[36px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition whitespace-nowrap ${
+              firebaseSyncStatus === 'synced'
+                ? 'bg-emerald-500/20 border-emerald-300/40 text-emerald-100 hover:bg-emerald-500/30'
+                : firebaseSyncStatus === 'syncing'
+                  ? 'bg-amber-500/20 border-amber-300/40 text-amber-100'
+                  : firebaseSyncStatus === 'error'
+                    ? 'bg-rose-500/25 border-rose-300/50 text-rose-100 hover:bg-rose-500/35'
+                    : 'bg-[#3A0423]/80 border-[#D65F95]/40 text-pink-100 hover:bg-[#3A0423]'
+            }`}
+            title={
+              firebaseUser
+                ? `Firebase sincronizado (${firebaseUser.email || 'Google'}) — Clique para reenviar`
+                : 'Conectar ao Firebase para salvar dados na nuvem'
+            }
+          >
+            {firebaseSyncStatus === 'syncing' ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : firebaseUser ? (
+              <Cloud className="w-3.5 h-3.5" />
+            ) : (
+              <CloudOff className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden lg:inline">
+              {firebaseSyncStatus === 'synced'
+                ? 'Nuvem Firebase'
+                : firebaseSyncStatus === 'syncing'
+                  ? 'Salvando...'
+                  : firebaseSyncStatus === 'error'
+                    ? 'Reconectar Nuvem'
+                    : 'Salvar no Firebase'}
+            </span>
+          </button>
+
           <div className="hidden sm:block">
             <PWAInstallButton variant="header" />
           </div>
