@@ -729,9 +729,13 @@ export const UserManagementView: React.FC = () => {
                               {activePermsCount} de {totalPermCount} permissões
                             </div>
                             <div className="text-[11px] text-[#1E120D]/60">
-                              {normalized.view_financial_values ? 'Vê R$' : 'Sem R$'} ·{' '}
-                              {normalized.edit_records ? 'Edita' : 'Leitura'} ·{' '}
-                              {normalized.export_reports ? 'Exporta' : 'Sem exportação'}
+                              {normalized.access_plasticulture_activities
+                                ? normalized.create_plasticulture_activities
+                                  ? 'Cria Ativ.'
+                                  : 'Só Consulta Ativ.'
+                                : 'Sem Ativ.'}{' '}
+                              · {normalized.view_financial_values ? 'Vê R$' : 'Sem R$'} ·{' '}
+                              {normalized.edit_records ? 'Edita' : 'Leitura'}
                             </div>
                           </td>
                           <td className="py-3.5 px-4">
@@ -1292,7 +1296,7 @@ export const UserManagementView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Presets Personalizados & Matriz Completa de 19 Permissões */}
+              {/* Presets Personalizados & Matriz Completa de Permissões */}
               <div className="pt-2 space-y-4">
                 <div className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1847,13 +1847,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const savePlasticulturePlanActivity = useCallback(
     (activity: PlasticulturePlanActivity) => {
       const isEdit = plasticulturePlanActivities.some((a) => a.id === activity.id);
-      if (
-        !hasPermission('manage_plasticulture_activities') ||
-        !hasPermission(isEdit ? 'edit_records' : 'create_records')
-      ) {
+      const canSave = isEdit
+        ? hasPermission('manage_plasticulture_activities') && hasPermission('edit_records')
+        : hasPermission('access_plasticulture_activities') &&
+          hasPermission('create_plasticulture_activities');
+      if (!canSave) {
         const msg = isEdit
           ? 'Você não tem permissão para editar atividades de plasticultura.'
-          : 'Você não tem permissão para cadastrar atividades de plasticultura.';
+          : 'Você não tem permissão para registrar novas atividades de plasticultura.';
         showToast('error', 'Acesso Negado', msg);
         return { success: false, message: msg };
       }
@@ -1918,7 +1919,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const savePlasticultureCatalogItem = useCallback(
     (item: PlasticultureCatalogItem) => {
       const isEdit = plasticultureCatalogItems.some((i) => i.id === item.id);
-      if (!canModifyCatalog(isEdit)) {
+      const allowed =
+        canModifyCatalog(isEdit) ||
+        (hasPermission('access_plasticulture_catalog') &&
+          hasPermission(isEdit ? 'edit_records' : 'create_records'));
+      if (!allowed) {
         const msg = 'Você não tem permissão para salvar itens de cadastro.';
         showToast('error', 'Acesso Negado', msg);
         return { success: false, message: msg };
@@ -1933,13 +1938,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return res;
     },
-    [plasticultureCatalogItems, currentUser, canModifyCatalog, commitMutation, showToast]
+    [plasticultureCatalogItems, currentUser, canModifyCatalog, hasPermission, commitMutation, showToast]
   );
 
   const deletePlasticultureCatalogItem = useCallback(
     (itemId: string) => {
       if (
-        (!hasPermission('manage_catalogs') && !hasPermission('access_catalogs')) ||
+        (!hasPermission('manage_catalogs') &&
+          !hasPermission('access_catalogs') &&
+          !hasPermission('access_plasticulture_catalog')) ||
         !hasPermission('delete_records')
       ) {
         const msg = 'Você não tem permissão para excluir itens de cadastro.';

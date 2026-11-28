@@ -64,7 +64,7 @@ const MainContent: React.FC = () => {
       dashboard: hasPermission('view_info'),
       activities: hasPermission('view_info'),
       'plasticulture-activities': hasPermission('access_plasticulture_activities'),
-      'plasticulture-catalog': hasPermission('access_catalogs'),
+      'plasticulture-catalog': hasPermission('access_plasticulture_catalog'),
       serroplast: hasPermission('access_covered_areas'),
       farms: hasPermission('access_catalogs'),
       import: hasPermission('import_official_data'),

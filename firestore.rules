@@ -119,7 +119,9 @@ service cloud.firestore {
           'view_info', 'view_financial_values', 'create_records', 'edit_records', 'delete_records',
           'manage_stock', 'manage_installations', 'manage_removals',
           'access_covered_areas', 'confirm_covered_areas', 'import_official_data',
-          'access_plasticulture_activities', 'manage_plasticulture_activities',
+          'access_plasticulture_activities', 'create_plasticulture_activities',
+          'manage_plasticulture_activities', 'view_plasticulture_spreadsheet',
+          'access_plasticulture_catalog', 'export_plasticulture_csv',
           'access_catalogs', 'manage_catalogs',
           'access_reports', 'export_reports', 'access_audit_logs', 'access_user_management'
         ])
@@ -127,7 +129,9 @@ service cloud.firestore {
           'view_info', 'view_financial_values', 'create_records', 'edit_records', 'delete_records',
           'manage_stock', 'manage_installations', 'manage_removals',
           'access_covered_areas', 'confirm_covered_areas', 'import_official_data',
-          'access_plasticulture_activities', 'manage_plasticulture_activities',
+          'access_plasticulture_activities', 'create_plasticulture_activities',
+          'manage_plasticulture_activities', 'view_plasticulture_spreadsheet',
+          'access_plasticulture_catalog', 'export_plasticulture_csv',
           'access_catalogs', 'manage_catalogs',
           'access_reports', 'export_reports', 'access_audit_logs', 'access_user_management'
         ])
@@ -143,7 +147,11 @@ service cloud.firestore {
         && perms.confirm_covered_areas is bool
         && perms.import_official_data is bool
         && perms.access_plasticulture_activities is bool
+        && perms.create_plasticulture_activities is bool
         && perms.manage_plasticulture_activities is bool
+        && perms.view_plasticulture_spreadsheet is bool
+        && perms.access_plasticulture_catalog is bool
+        && perms.export_plasticulture_csv is bool
         && perms.access_catalogs is bool
         && perms.manage_catalogs is bool
         && perms.access_reports is bool

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { PARREIRAL_PLAN_2027_ROWS } from '../../data/parreiralPlan2027Data';
 import {
@@ -151,15 +151,22 @@ export const PlasticultureActivitiesView: React.FC<PlasticultureActivitiesViewPr
   } = useApp();
 
   const canManageActivities = hasPermission('manage_plasticulture_activities');
-  const canCreate = canManageActivities && hasPermission('create_records');
+  const canCreate = hasPermission('create_plasticulture_activities');
   const canEdit = canManageActivities && hasPermission('edit_records');
   const canQuickChangeStatus = canManageActivities;
   const canDelete = canManageActivities && hasPermission('delete_records');
-  const canAccessCatalogs = hasPermission('access_catalogs');
-  const canExport = hasPermission('export_reports');
+  const canViewSpreadsheet = hasPermission('view_plasticulture_spreadsheet');
+  const canAccessCatalogs = hasPermission('access_plasticulture_catalog');
+  const canExport = hasPermission('export_plasticulture_csv');
 
   // Sub-visão: Atividades de Plasticultura vs Planilha Original (Somente Leitura)
   const [subView, setSubView] = useState<'activities' | 'spreadsheet'>('activities');
+
+  useEffect(() => {
+    if (!canViewSpreadsheet && subView === 'spreadsheet') {
+      setSubView('activities');
+    }
+  }, [canViewSpreadsheet, subView]);
 
   // Filtros principais (Atividades de Plasticultura)
   const [searchTerm, setSearchTerm] = useState('');
@@ -859,32 +866,34 @@ export const PlasticultureActivitiesView: React.FC<PlasticultureActivitiesViewPr
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {/* Alternador de Visão: Atividades vs Planilha Original Somente Leitura */}
-          <div className="inline-flex bg-[#FAF6F8] p-1 rounded-xl border border-[#F0E4EB]">
-            <button
-              type="button"
-              onClick={() => setSubView('activities')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
-                subView === 'activities'
-                  ? 'bg-[#8E1057] text-white shadow-xs'
-                  : 'text-[#1E120D]/70 hover:text-[#1E120D]'
-              }`}
-            >
-              Atividades ({plasticulturePlanActivities.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubView('spreadsheet')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
-                subView === 'spreadsheet'
-                  ? 'bg-[#8E1057] text-white shadow-xs'
-                  : 'text-[#1E120D]/70 hover:text-[#1E120D]'
-              }`}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Planilha Original ({PARREIRAL_PLAN_2027_ROWS.length})</span>
-            </button>
-          </div>
+          {/* Alternador de Visão: Atividades vs Planilha Original (somente quando autorizado) */}
+          {canViewSpreadsheet && (
+            <div className="inline-flex bg-[#FAF6F8] p-1 rounded-xl border border-[#F0E4EB]">
+              <button
+                type="button"
+                onClick={() => setSubView('activities')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                  subView === 'activities'
+                    ? 'bg-[#8E1057] text-white shadow-xs'
+                    : 'text-[#1E120D]/70 hover:text-[#1E120D]'
+                }`}
+              >
+                Atividades ({plasticulturePlanActivities.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubView('spreadsheet')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                  subView === 'spreadsheet'
+                    ? 'bg-[#8E1057] text-white shadow-xs'
+                    : 'text-[#1E120D]/70 hover:text-[#1E120D]'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Planilha Original ({PARREIRAL_PLAN_2027_ROWS.length})</span>
+              </button>
+            </div>
+          )}
 
           {onOpenCatalog && canAccessCatalogs && (
             <button
@@ -920,7 +929,7 @@ export const PlasticultureActivitiesView: React.FC<PlasticultureActivitiesViewPr
         </div>
       </div>
 
-      {subView === 'activities' ? (
+      {subView === 'activities' || !canViewSpreadsheet ? (
         <>
           {/* Indicadores de Resumo */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">

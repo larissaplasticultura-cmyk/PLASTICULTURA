@@ -8,10 +8,11 @@ import type {
 
 export type PermissionCategory =
   | 'Geral & Financeiro'
+  | 'Atividades de Plasticultura'
   | 'Ações em Registros'
   | 'Estoque & Campo'
   | 'Áreas Cobertas & Importação'
-  | 'Atividades & Cadastros'
+  | 'Cadastros Gerais'
   | 'Relatórios & Segurança';
 
 export interface PermissionDefinition {
@@ -25,10 +26,11 @@ export interface PermissionDefinition {
 
 export const PERMISSION_CATEGORIES: PermissionCategory[] = [
   'Geral & Financeiro',
+  'Atividades de Plasticultura',
   'Ações em Registros',
   'Estoque & Campo',
   'Áreas Cobertas & Importação',
-  'Atividades & Cadastros',
+  'Cadastros Gerais',
   'Relatórios & Segurança',
 ];
 
@@ -48,16 +50,58 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     category: 'Geral & Financeiro',
   },
   {
+    key: 'access_plasticulture_activities',
+    label: 'Acessar aba Atividades de Plasticultura',
+    description: 'Visualizar a aba Atividades de Plasticultura e acompanhar as tarefas lançadas.',
+    module: 'Atividades Plasticultura',
+    category: 'Atividades de Plasticultura',
+  },
+  {
+    key: 'create_plasticulture_activities',
+    label: 'Registrar "Nova Atividade" (Plasticultura)',
+    description: 'Exibir o botão "Nova Atividade" (e "Gerar Atividade") para cadastrar novas atividades na aba.',
+    module: 'Atividades Plasticultura',
+    category: 'Atividades de Plasticultura',
+  },
+  {
+    key: 'manage_plasticulture_activities',
+    label: 'Alterar status e gerenciar atividades',
+    description: 'Mudar status (Programada, Em andamento, Finalizada), editar ou excluir tarefas (conforme ações em registros).',
+    module: 'Atividades Plasticultura',
+    category: 'Atividades de Plasticultura',
+  },
+  {
+    key: 'view_plasticulture_spreadsheet',
+    label: 'Visualizar "Planilha Original (Parreiral 2027)"',
+    description: 'Exibir a sub-aba Planilha Original (239 linhas) dentro de Atividades de Plasticultura.',
+    module: 'Atividades Plasticultura',
+    category: 'Atividades de Plasticultura',
+  },
+  {
+    key: 'access_plasticulture_catalog',
+    label: 'Exibir "Cadastros & Vínculos" (Atividades)',
+    description: 'Mostrar o botão "Cadastros & Vínculos" na aba Atividades de Plasticultura e liberar seu acesso.',
+    module: 'Atividades Plasticultura',
+    category: 'Atividades de Plasticultura',
+  },
+  {
+    key: 'export_plasticulture_csv',
+    label: 'Exibir "Exportar CSV" (Atividades)',
+    description: 'Mostrar o botão "Exportar CSV" dentro da aba Atividades de Plasticultura.',
+    module: 'Atividades Plasticultura',
+    category: 'Atividades de Plasticultura',
+  },
+  {
     key: 'create_records',
-    label: 'Cadastrar novos registros',
-    description: 'Criar novos lançamentos operacionais nos módulos liberados.',
+    label: 'Cadastrar novos registros gerais',
+    description: 'Criar novos lançamentos operacionais nos demais módulos liberados.',
     module: 'Operacional',
     category: 'Ações em Registros',
   },
   {
     key: 'edit_records',
     label: 'Editar registros existentes',
-    description: 'Alterar dados já lançados, status de atividades e observações.',
+    description: 'Alterar dados já lançados, editar atividades e observações.',
     module: 'Operacional',
     category: 'Ações em Registros',
   },
@@ -111,32 +155,18 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     category: 'Áreas Cobertas & Importação',
   },
   {
-    key: 'access_plasticulture_activities',
-    label: 'Acessar atividades de plasticultura',
-    description: 'Visualizar a aba Atividades de Plasticultura e cronograma de parreiral.',
-    module: 'Atividades',
-    category: 'Atividades & Cadastros',
-  },
-  {
-    key: 'manage_plasticulture_activities',
-    label: 'Gerenciar atividades de plasticultura',
-    description: 'Criar, atualizar status, concluir e excluir tarefas do plano de plasticultura.',
-    module: 'Atividades',
-    category: 'Atividades & Cadastros',
-  },
-  {
     key: 'access_catalogs',
     label: 'Visualizar fazendas, parcelas e plásticos',
-    description: 'Acessar Fazendas & Parcelas, Cadastros de Plasticultura e Catálogo de Plásticos.',
+    description: 'Acessar Fazendas & Parcelas e Catálogo de Plásticos.',
     module: 'Cadastros',
-    category: 'Atividades & Cadastros',
+    category: 'Cadastros Gerais',
   },
   {
     key: 'manage_catalogs',
     label: 'Editar fazendas, parcelas e plásticos',
     description: 'Criar e editar fazendas, setores, parcelas, materiais plásticos e itens auxiliares.',
     module: 'Cadastros',
-    category: 'Atividades & Cadastros',
+    category: 'Cadastros Gerais',
   },
   {
     key: 'access_reports',
@@ -194,7 +224,11 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissions {
       confirm_covered_areas: true,
       import_official_data: true,
       access_plasticulture_activities: true,
+      create_plasticulture_activities: true,
       manage_plasticulture_activities: true,
+      view_plasticulture_spreadsheet: true,
+      access_plasticulture_catalog: true,
+      export_plasticulture_csv: true,
       access_catalogs: true,
       manage_catalogs: true,
       access_reports: true,
@@ -217,7 +251,11 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissions {
       confirm_covered_areas: true,
       import_official_data: true,
       access_plasticulture_activities: true,
+      create_plasticulture_activities: true,
       manage_plasticulture_activities: true,
+      view_plasticulture_spreadsheet: true,
+      access_plasticulture_catalog: true,
+      export_plasticulture_csv: true,
       access_catalogs: true,
       manage_catalogs: true,
       access_reports: true,
@@ -239,7 +277,11 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissions {
     confirm_covered_areas: false,
     import_official_data: false,
     access_plasticulture_activities: true,
+    create_plasticulture_activities: true,
     manage_plasticulture_activities: true,
+    view_plasticulture_spreadsheet: false,
+    access_plasticulture_catalog: false,
+    export_plasticulture_csv: false,
     access_catalogs: false,
     manage_catalogs: false,
     access_reports: false,
@@ -251,9 +293,71 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissions {
 
 export const PERMISSION_PRESETS: PermissionPreset[] = [
   {
+    id: 'plasticultura_atividades_criar',
+    label: 'Somente Atividades (Pode Criar Nova)',
+    description: 'Acessa apenas Atividades de Plasticultura e registra novas atividades, sem Planilha Original, Cadastros & Vínculos ou Exportar CSV.',
+    role: 'Operador',
+    permissions: {
+      view_info: false,
+      view_financial_values: false,
+      create_records: true,
+      edit_records: false,
+      delete_records: false,
+      manage_stock: false,
+      manage_installations: false,
+      manage_removals: false,
+      access_covered_areas: false,
+      confirm_covered_areas: false,
+      import_official_data: false,
+      access_plasticulture_activities: true,
+      create_plasticulture_activities: true,
+      manage_plasticulture_activities: true,
+      view_plasticulture_spreadsheet: false,
+      access_plasticulture_catalog: false,
+      export_plasticulture_csv: false,
+      access_catalogs: false,
+      manage_catalogs: false,
+      access_reports: false,
+      export_reports: false,
+      access_audit_logs: false,
+      access_user_management: false,
+    },
+  },
+  {
+    id: 'plasticultura_atividades_consulta',
+    label: 'Somente Atividades (Sem Nova Atividade)',
+    description: 'Acessa apenas Atividades de Plasticultura para acompanhar e atualizar status, sem criar Nova Atividade, sem Planilha Original, Cadastros & Vínculos ou CSV.',
+    role: 'Operador',
+    permissions: {
+      view_info: false,
+      view_financial_values: false,
+      create_records: false,
+      edit_records: false,
+      delete_records: false,
+      manage_stock: false,
+      manage_installations: false,
+      manage_removals: false,
+      access_covered_areas: false,
+      confirm_covered_areas: false,
+      import_official_data: false,
+      access_plasticulture_activities: true,
+      create_plasticulture_activities: false,
+      manage_plasticulture_activities: true,
+      view_plasticulture_spreadsheet: false,
+      access_plasticulture_catalog: false,
+      export_plasticulture_csv: false,
+      access_catalogs: false,
+      manage_catalogs: false,
+      access_reports: false,
+      export_reports: false,
+      access_audit_logs: false,
+      access_user_management: false,
+    },
+  },
+  {
     id: 'campo',
     label: 'Operador de Campo',
-    description: 'Instalações, retiradas e atividades de campo, sem dados financeiros ou exclusões.',
+    description: 'Instalações, retiradas e atividades de campo, sem dados financeiros, Planilha Original ou exclusões.',
     role: 'Operador',
     permissions: getDefaultPermissionsForRole('Operador'),
   },
@@ -321,7 +425,17 @@ export function normalizePermissions(
   const baseCovered = boolOr('access_covered_areas', defaults.access_covered_areas);
   const baseCatalogs = boolOr('access_catalogs', defaults.access_catalogs);
   const basePlastAct = boolOr('access_plasticulture_activities', defaults.access_plasticulture_activities);
+  const baseManagePlastAct = boolOr(
+    'manage_plasticulture_activities',
+    typeof p.access_plasticulture_activities === 'boolean'
+      ? basePlastAct && (baseCreate || baseEdit)
+      : defaults.manage_plasticulture_activities
+  );
   const baseReports = boolOr('access_reports', defaults.access_reports);
+  const baseExportReports = boolOr(
+    'export_reports',
+    typeof p.access_reports === 'boolean' ? baseReports : defaults.export_reports
+  );
 
   return {
     view_info: boolOr('view_info', defaults.view_info),
@@ -329,18 +443,56 @@ export function normalizePermissions(
     create_records: baseCreate,
     edit_records: baseEdit,
     delete_records: boolOr('delete_records', defaults.delete_records),
-    manage_stock: boolOr('manage_stock', typeof p.create_records === 'boolean' ? (baseCreate || baseEdit) : defaults.manage_stock),
-    manage_installations: boolOr('manage_installations', typeof p.create_records === 'boolean' ? baseCreate : defaults.manage_installations),
-    manage_removals: boolOr('manage_removals', typeof p.create_records === 'boolean' ? baseCreate : defaults.manage_removals),
+    manage_stock: boolOr(
+      'manage_stock',
+      typeof p.create_records === 'boolean' ? baseCreate || baseEdit : defaults.manage_stock
+    ),
+    manage_installations: boolOr(
+      'manage_installations',
+      typeof p.create_records === 'boolean' ? baseCreate : defaults.manage_installations
+    ),
+    manage_removals: boolOr(
+      'manage_removals',
+      typeof p.create_records === 'boolean' ? baseCreate : defaults.manage_removals
+    ),
     access_covered_areas: baseCovered,
-    confirm_covered_areas: boolOr('confirm_covered_areas', typeof p.edit_records === 'boolean' ? (baseCovered && baseEdit) : defaults.confirm_covered_areas),
-    import_official_data: boolOr('import_official_data', typeof p.access_catalogs === 'boolean' ? (baseCatalogs && baseCreate) : defaults.import_official_data),
+    confirm_covered_areas: boolOr(
+      'confirm_covered_areas',
+      typeof p.edit_records === 'boolean' ? baseCovered && baseEdit : defaults.confirm_covered_areas
+    ),
+    import_official_data: boolOr(
+      'import_official_data',
+      typeof p.access_catalogs === 'boolean' ? baseCatalogs && baseCreate : defaults.import_official_data
+    ),
     access_plasticulture_activities: basePlastAct,
-    manage_plasticulture_activities: boolOr('manage_plasticulture_activities', typeof p.access_plasticulture_activities === 'boolean' ? (basePlastAct && (baseCreate || baseEdit)) : defaults.manage_plasticulture_activities),
+    create_plasticulture_activities: boolOr(
+      'create_plasticulture_activities',
+      typeof p.manage_plasticulture_activities === 'boolean' || typeof p.create_records === 'boolean'
+        ? basePlastAct && baseCreate
+        : defaults.create_plasticulture_activities
+    ),
+    manage_plasticulture_activities: baseManagePlastAct,
+    view_plasticulture_spreadsheet: boolOr(
+      'view_plasticulture_spreadsheet',
+      defaults.view_plasticulture_spreadsheet
+    ),
+    access_plasticulture_catalog: boolOr(
+      'access_plasticulture_catalog',
+      typeof p.access_catalogs === 'boolean' ? baseCatalogs : defaults.access_plasticulture_catalog
+    ),
+    export_plasticulture_csv: boolOr(
+      'export_plasticulture_csv',
+      typeof p.export_reports === 'boolean' ? baseExportReports : defaults.export_plasticulture_csv
+    ),
     access_catalogs: baseCatalogs,
-    manage_catalogs: boolOr('manage_catalogs', typeof p.access_catalogs === 'boolean' ? (baseCatalogs && (baseCreate || baseEdit)) : defaults.manage_catalogs),
+    manage_catalogs: boolOr(
+      'manage_catalogs',
+      typeof p.access_catalogs === 'boolean'
+        ? baseCatalogs && (baseCreate || baseEdit)
+        : defaults.manage_catalogs
+    ),
     access_reports: baseReports,
-    export_reports: boolOr('export_reports', typeof p.access_reports === 'boolean' ? baseReports : defaults.export_reports),
+    export_reports: baseExportReports,
     access_audit_logs: boolOr('access_audit_logs', defaults.access_audit_logs),
     access_user_management:
       role === 'Administrador'

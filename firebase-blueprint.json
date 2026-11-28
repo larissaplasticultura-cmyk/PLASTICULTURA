@@ -33,7 +33,10 @@
         "farmAssigned": { "type": "string", "maxLength": 200 },
         "authorizationNotes": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["Ativo", "Inativo"] },
-        "permissions": { "type": "object" },
+        "permissions": {
+          "type": "object",
+          "description": "Strict 23-key boolean permission map covering general, plasticulture activities (create, spreadsheet, catalog, CSV), records, stock, areas, reports, and admin."
+        },
         "lastLoginAt": { "type": "string", "maxLength": 64 },
         "createdAtIso": { "type": "string", "maxLength": 64 },
         "updatedAtIso": { "type": "string", "maxLength": 64 },

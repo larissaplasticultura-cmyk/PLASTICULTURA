@@ -97,7 +97,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
       icon: <SlidersHorizontal className="w-5 h-5" />,
       badge: `${activeCatalogCount} itens`,
       badgeColor: 'bg-[#FAF6F8] text-[#8E1057] border-[#D65F95]/50',
-      visible: hasPermission('access_catalogs')
+      visible: hasPermission('access_plasticulture_catalog')
     },
     {
       id: 'serroplast',

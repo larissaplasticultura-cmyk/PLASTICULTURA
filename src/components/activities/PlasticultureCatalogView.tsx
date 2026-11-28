@@ -98,10 +98,11 @@ export const PlasticultureCatalogView: React.FC<PlasticultureCatalogViewProps> =
   } = useApp();
 
   const canManageCatalog = hasPermission('manage_catalogs');
-  const canCreate = canManageCatalog || (hasPermission('create_records') && hasPermission('access_catalogs'));
-  const canEdit = canManageCatalog || (hasPermission('edit_records') && hasPermission('access_catalogs'));
-  const canDelete =
-    (canManageCatalog || hasPermission('access_catalogs')) && hasPermission('delete_records');
+  const hasCatalogAccess =
+    hasPermission('access_plasticulture_catalog') || hasPermission('access_catalogs');
+  const canCreate = canManageCatalog || (hasPermission('create_records') && hasCatalogAccess);
+  const canEdit = canManageCatalog || (hasPermission('edit_records') && hasCatalogAccess);
+  const canDelete = (canManageCatalog || hasCatalogAccess) && hasPermission('delete_records');
 
   const [activeCategory, setActiveCategory] = useState<PlasticultureCatalogCategory>('SUPERVISOR');
   const [searchTerm, setSearchTerm] = useState('');
