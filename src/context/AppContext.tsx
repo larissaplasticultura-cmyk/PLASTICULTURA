@@ -652,7 +652,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return { success: true, message: 'Firebase conectado com sucesso.' };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Não foi possível concluir o login Google.';
+      const rawMsg = err instanceof Error ? err.message : 'Não foi possível concluir o login Google.';
+      const code = typeof (err as { code?: unknown })?.code === 'string'
+        ? (err as { code: string }).code
+        : '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      let msg = rawMsg;
+      if (code === 'auth/unauthorized-domain' || rawMsg.includes('auth/unauthorized-domain')) {
+        msg = `Domínio "${host}" não autorizado no Firebase. Adicione "${host}" em Authentication → Configurações → Domínios autorizados no Console do Firebase (ou acesse pelo link oficial do app no AI Studio).`;
+      } else if (code === 'auth/popup-blocked' || rawMsg.includes('auth/popup-blocked')) {
+        msg = 'O navegador bloqueou a janela de login Google. Libere os pop-ups para este site e tente novamente.';
+      } else if (code === 'auth/popup-closed-by-user' || rawMsg.includes('auth/popup-closed-by-user')) {
+        msg = 'A janela de login Google foi fechada antes de concluir a conexão.';
+      }
       setFirebaseSyncStatus('error');
       setFirebaseSyncError(msg);
       showToast('error', 'Falha na conexão Firebase', msg);
